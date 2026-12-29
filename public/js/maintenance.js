@@ -1,6 +1,6 @@
 // 仅在进入对应工具页时加载；运维凭据的生命周期限于一次挂载。
 import { api, apiRequest } from './api.js';
-import { h, toast, errorBox, loadingBox, confirmDialog, pageTitle, groupTitle, isViewInactive } from './ui.js';
+import { h, toast, errorBox, loadingBox, confirmDialog, pageTitle, isViewInactive } from './ui.js';
 import { icon } from './icons.js';
 import { setting, updateSetting } from './store.js';
 
@@ -9,7 +9,8 @@ function operationalErrorMessage(error, fallback = '运维操作失败') {
   if (Number(error?.status) === 401) return '需要先通过站点访问口令验证。';
   if (Number(error?.status) === 403) return '未通过站长验证。请使用留言板管理时的站长口令。';
   if (isAbort(error)) return '';
-  return error?.message || fallback;
+  if (error?.status === 429) return '操作太频繁，请稍后重试。';
+  return error?.status === 400 ? String(error.message || fallback).slice(0, 150) : fallback;
 }
 
 function safeUpdateUrl(value) {
@@ -42,218 +43,338 @@ function opsExit(ctx, secret) {
 function opsForm(ctx, reopen) {
   const field = h('input', { type: 'password', class: 'input', autocomplete: 'off', required: true,
     maxlength: 256, placeholder: '站长口令（同留言板）', 'aria-label': '站长口令（同留言板）', dataset: { clipboardPrivate: 'true' } });
-  return h('form', { class: 'setting-actions', onsubmit: async e => {
+  return h('form', { class: 'setting-actions ops-auth', onsubmit: async e => {
     e.preventDefault();
+    if (field.disabled) return;
     const value = field.value; field.value = '';
+    field.disabled = !!value;
     if (!isViewInactive(ctx) && value) await reopen(value);
   } }, field, h('button', { type: 'submit', class: 'btn' }, '验证站长口令'));
 }
 
-export async function networkView(root, _m, _q, ctx, secret = '') {
-  const reopen = value => { root.replaceChildren(); return networkView(root, _m, _q, ctx, value); };
-  const page = h('div', { class: 'page settings-page' }, pageTitle('网络与 DoH'), loadingBox()); root.append(page);
-  const [dohResult, configResult] = await Promise.allSettled([
-    opsRequest('/doh', { signal: ctx?.signal }, secret),
-    api.config(ctx?.signal),
+const heading = label => h('h2', { class: 'lab' }, label);
+const hint = message => h('div', { class: 'hint' }, message);
+const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+function timestamp() {
+  const now = new Date();
+  return h('time', { class: 'ops-time', datetime: now.toISOString() }, '读取于 ' + clock.format(now));
+}
+
+function personalSource(result, ctx) {
+  const cfg = result.status === 'fulfilled' && result.value?.dataSources;
+  if (!cfg) return errorBox('无法读取数据源配置', ctx.refresh);
+  const descriptions = {
+    builtin: '在内置线路间自动切换',
+    network: '只使用一条指定线路',
+    mixed: '先走网络线路，失败后换用内置线路',
+  };
+  const status = h('div', { class: 'hint', role: 'status' });
+  const select = h('select', { class: 'input', id: 'personal-source' },
+    ...[
+      ['builtin', '内置直连（' + (cfg.builtin?.hosts || 0) + ' 条线路）'],
+      ['network', cfg.network?.configured ? '网络 API（指定线路）' : '网络 API（当前单线路）'],
+      ['mixed', '混合故障切换（' + (cfg.mixed?.hosts || 0) + ' 条线路）'],
+    ].map(([key, label]) => h('option', {
+      value: key, selected: setting.dataSource === key, disabled: cfg[key]?.available === false,
+    }, label)));
+  const describe = () => cfg[select.value]?.available === false
+    ? '当前来源不可用，请切换其他线路。' : descriptions[select.value] || '请选择来源';
+  status.textContent = describe();
+  select.onchange = () => {
+    const previous = setting.dataSource;
+    try {
+      updateSetting({ dataSource: select.value });
+      status.textContent = describe() + ' · 已保存，下次请求生效';
+    } catch (_) {
+      setting.dataSource = select.value = previous;
+      status.textContent = '未能保存，请检查本机存储权限。';
+    }
+  };
+  return h('section', { class: 'setting-group' }, h('div', { class: 'setting-item' },
+    h('label', { class: 'lab', for: 'personal-source' }, '本机数据源'), select, status));
+}
+
+function dnsControls(data, ctx, secret, reopen) {
+  const providers = data.providers.filter(p => p && typeof p.id === 'string');
+  const select = h('select', { class: 'input', 'aria-label': 'DoH 服务商', disabled: !providers.length },
+    ...providers.map(item => h('option', { value: item.id, selected: data.current === item.id }, item.name || item.id)));
+  const current = value => value.enabled ? '已启用 · ' + (value.current === 'custom' ? value.customName || '自定义' : providers.find(p => p.id === value.current)?.name || value.current) : '正在使用系统 DNS';
+  const status = h('div', { class: 'hint', role: 'status' }, current(data));
+  const customName = h('input', { class: 'input', value: data.customName || '', 'aria-label': '自定义服务名', placeholder: '自定义服务名（可选）' });
+  const customUrl = h('input', { class: 'input', type: 'url', value: data.customUrl || '', 'aria-label': '自定义 HTTPS DoH 地址',
+    placeholder: 'https://example.com/dns-query', autocomplete: 'off', dataset: { clipboardPrivate: 'true' } });
+  const autoStart = h('input', { type: 'checkbox', checked: !!data.autoStart });
+  const preferIpv6 = h('input', { type: 'checkbox', checked: !!data.preferIpv6 });
+  const custom = h('div', { class: 'setting-item', hidden: select.value !== 'custom' },
+    h('div', { class: 'doh-custom-fields' }, customName, customUrl));
+  select.onchange = () => { custom.hidden = select.value !== 'custom'; };
+  const enable = h('button', { class: 'btn primary' }, '保存并启用');
+  const disable = h('button', { class: 'btn' }, '关闭 DoH');
+  const test = h('button', { class: 'btn' }, '保存并测速');
+  const verify = h('button', { class: 'btn', hidden: true, onclick: () => reopen(secret) }, '重新读取');
+  const notice = h('div', { class: 'operation-status', role: 'status' });
+  const controls = [select, customName, customUrl, autoStart, preferIpv6, enable, disable, test];
+  const block = busy => { for (const el of controls) el.disabled = busy || !providers.length; };
+  block(false);
+  async function save(enabled, probe) {
+    if (enable.disabled || isViewInactive(ctx)) return;
+    const body = {
+      provider: select.value, autoStart: autoStart.checked, preferIpv6: preferIpv6.checked, enabled,
+      ...(select.value === 'custom' ? { customName: customName.value.trim(), customUrl: customUrl.value.trim() } : {}),
+    };
+    block(true);
+    notice.textContent = '保存中…';
+    let saved = false, unknown = false;
+    try {
+      const result = await opsRequest('/doh', { method: 'POST', body: JSON.stringify(body), signal: ctx?.signal }, secret);
+      if (isViewInactive(ctx)) return;
+      if (typeof result?.enabled !== 'boolean' || result.current !== body.provider
+        || (enabled !== undefined && result.enabled !== enabled)) throw new Error('invalid acknowledgement');
+      saved = true;
+      status.textContent = current(result);
+      notice.textContent = '已保存 · ' + clock.format(new Date());
+      if (!probe) return;
+      notice.textContent = '已保存，正在测试解析…';
+      const out = await opsRequest('/doh/test?provider=' + encodeURIComponent(body.provider), { signal: ctx?.signal }, secret);
+      if (isViewInactive(ctx)) return;
+      if (!Array.isArray(out?.addresses) || !out.addresses.length) throw new Error('invalid probe');
+      notice.textContent = '已保存 · 解析成功 ' + (Number(out.ms) || 0) + ' ms · ' + out.addresses.join(', ');
+    } catch (error) {
+      if (isViewInactive(ctx) || isAbort(error)) return;
+      unknown = !saved && (!error.status || error.status >= 500 || [408, 409].includes(error.status));
+      verify.hidden = !unknown;
+      notice.textContent = unknown ? '保存结果未确认，请先重新读取核对。'
+        : operationalErrorMessage(error, saved ? '配置已保存，但测速未完成。' : '设置未保存，请检查输入。');
+    } finally {
+      if (!isViewInactive(ctx) && !unknown) block(false);
+    }
+  }
+  enable.onclick = () => save(true);
+  disable.onclick = () => save(false);
+  test.onclick = () => save(undefined, true);
+  const toggle = (title, text, field) => h('label', { class: 'setting-item setting-row toggle-row' },
+    h('div', null, h('div', { class: 'lab' }, title), hint(text)), field);
+  return h('section', { class: 'setting-group ops-settings' },
+    h('div', { class: 'setting-item setting-row' },
+      h('div', null, heading('全站 DNS 管理'), status), opsExit(ctx, secret)),
+    h('div', { class: 'setting-item' }, h('div', { class: 'lab' }, 'DNS over HTTPS'), select), custom,
+    toggle('服务重启时自动恢复', '关闭时重启后不会自动启用', autoStart),
+    toggle('优先尝试 IPv6', '没有可用路由时建议关闭', preferIpv6),
+    h('div', { class: 'setting-item' }, hint('保存影响所有读者。测速也会先保存当前配置。'),
+      h('div', { class: 'setting-actions' }, enable, test, disable), notice, verify,
+      data.certificatePolicy ? hint(data.certificatePolicy) : null));
+}
+
+export async function networkView(root, m, q, ctx, secret = '') {
+  const reopen = value => {
+    if (isViewInactive(ctx)) return;
+    root.replaceChildren();
+    return networkView(root, m, q, ctx, value);
+  };
+  const page = h('div', { class: 'page settings-page ops-page' }, pageTitle('网络设置'), loadingBox());
+  root.append(page);
+  const [config, doh] = await Promise.allSettled([
+    api.config(ctx.signal), opsRequest('/doh', { signal: ctx.signal }, secret),
   ]);
   if (isViewInactive(ctx)) return;
-
-  const sections = [];
-  if (dohResult.status === 'fulfilled' && dohResult.value && typeof dohResult.value === 'object'
-      && dohResult.value.restricted !== true) {
-    const data = dohResult.value;
-    const providers = Array.isArray(data.providers)
-      ? data.providers.filter((item) => item && typeof item.id === 'string') : [];
-    const select = h('select', { class: 'input', disabled: !providers.length }, providers.map((item) => h('option', {
-      value: item.id, selected: data.current === item.id,
-    }, item.name || item.id)));
-    const status = h('div', { class: 'hint' }, data.enabled ? `已启用 ${data.current}` : '当前使用系统 DNS');
-    const customName = h('input', { class: 'input', value: data.customName || '', placeholder: '自定义服务名称（可选）' });
-    const customUrl = h('input', { class: 'input', type: 'url', value: data.customUrl || '', placeholder: 'https://example.com/dns-query' });
-    const autoStart = h('input', { type: 'checkbox', checked: !!data.autoStart });
-    const preferIpv6 = h('input', { type: 'checkbox', checked: !!data.preferIpv6 });
-    const customFields = h('div', { class: 'doh-custom-fields' }, customName, customUrl);
-    const customRow = h('div', { class: 'setting-item', hidden: select.value !== 'custom' }, customFields);
-    select.onchange = () => { customRow.hidden = select.value !== 'custom'; };
-    const dohPayload = (extra = {}) => ({
-      provider: select.value,
-      customName: customName.value.trim(),
-      customUrl: customUrl.value.trim(),
-      autoStart: autoStart.checked,
-      preferIpv6: preferIpv6.checked,
-      ...extra,
-    });
-    const saveDoh = (extra = {}) => opsRequest('/doh', {
-      method: 'POST', body: JSON.stringify(dohPayload(extra)), signal: ctx?.signal,
-    }, secret);
-    const actionButtons = [];
-    const setBusy = (busy) => actionButtons.forEach((button) => { if (button.isConnected) button.disabled = busy; });
-    const runDohAction = async (button, action, success) => {
-      setBusy(true);
-      try {
-        const result = await action();
-        if (!isViewInactive(ctx)) success(result);
-      } catch (error) {
-        if (!isViewInactive(ctx) && !isAbort(error)) toast(operationalErrorMessage(error, 'DoH 设置失败'));
-      } finally {
-        if (!isViewInactive(ctx) && button.isConnected) setBusy(false);
-      }
-    };
-    const enableButton = h('button', { class: 'btn primary' }, '保存并启用');
-    const disableButton = h('button', { class: 'btn' }, '关闭');
-    const testButton = h('button', { class: 'btn' }, '保存并测速');
-    actionButtons.push(enableButton, disableButton, testButton);
-    enableButton.onclick = () => runDohAction(enableButton, () => saveDoh({ enabled: true }), () => {
-      status.textContent = `已启用 ${select.value}`;
-      toast('DoH 设置已保存');
-    });
-    disableButton.onclick = () => runDohAction(disableButton, () => saveDoh({ enabled: false }), () => {
-      status.textContent = '当前使用系统 DNS';
-      toast('DoH 已关闭，配置已保留');
-    });
-    testButton.onclick = () => runDohAction(testButton, async () => {
-      await saveDoh();
-      if (isViewInactive(ctx)) return; // Exiting after save must not launch a DNS test.
-      const out = await opsRequest(`/doh/test?provider=${encodeURIComponent(select.value)}`, { signal: ctx?.signal }, secret);
-      const addresses = Array.isArray(out?.addresses) ? out.addresses.map(String).filter(Boolean) : [];
-      if (!addresses.length) throw new Error('测速未返回有效地址');
-      return { addresses, ms: Number(out.ms) || 0 };
-    }, (result) => toast(`解析成功：${result.addresses.join(', ')} · ${result.ms}ms`));
-    sections.push(h('div', { class: 'setting-group' },
-      h('div', { class: 'setting-item setting-row' }, h('div', null, h('div', { class: 'lab' }, 'DNS over HTTPS'), status), select),
-      customRow,
-      h('label', { class: 'setting-item setting-row toggle-row' }, h('div', null, h('div', { class: 'lab' }, '服务启动时自动恢复'), h('div', { class: 'hint' }, '关闭时本次仍可手动启用；重启 Node 服务后不会自动开启。')), autoStart),
-      h('label', { class: 'setting-item setting-row toggle-row' }, h('div', null, h('div', { class: 'lab' }, '优先尝试 IPv6'), h('div', { class: 'hint' }, '开启后先查询 AAAA，再回退 A；没有可用 IPv6 路由时建议关闭。')), preferIpv6),
-      h('div', { class: 'setting-item' }, h('div', { class: 'setting-actions' }, ...actionButtons, opsExit(ctx, secret)),
-        h('div', { class: 'hint' }, data.certificatePolicy || 'DoH TLS 使用 Node.js 运行时证书库。浏览器无法切换 Android 的“设备 CA”策略。'))));
-  } else {
-    const restricted = dohResult.status === 'fulfilled' && dohResult.value?.restricted === true;
-    const error = dohResult.status === 'rejected' ? dohResult.reason : new Error('DoH 设置响应格式异常');
-    sections.push(h('div', { class: 'setting-group' },
-      groupTitle('DNS over HTTPS'),
-      h('div', { class: 'setting-item' },
-        h('div', { class: 'lab' }, restricted ? 'DoH 设置仅限站点管理员' : 'DoH 运维设置不可用'),
-        h('div', { class: 'hint' }, restricted
-          ? '读者可正常选择个人数据源。全站 DNS 策略由运维人员管理。'
-          : operationalErrorMessage(error, '无法读取 DoH 设置')),
-        (dohResult.value?.opsLogin || error.opsLogin) ? opsForm(ctx, reopen) : null)));
-  }
-
-  if (configResult.status === 'fulfilled' && configResult.value && typeof configResult.value === 'object') {
-    const config = configResult.value;
-    sections.push(h('div', { class: 'setting-group' },
-      h('div', { class: 'setting-item' }, h('div', { class: 'lab' }, '数据源'),
-        h('div', { class: 'hint' }, '这里会实际改变服务端请求的上游池：内置直连使用随版本维护的域名；网络单线路使用 JM_API_BASE 或当前线路；混合模式会先请求网络线路，再回退内置域名。账号会话随当前源保持。'),
-        h('select', { class: 'input', onchange: (event) => { updateSetting({ dataSource: event.target.value }); toast('数据源已切换，后续请求立即生效'); } },
-          h('option', { value: 'builtin', selected: setting.dataSource === 'builtin' }, `内置直连（${config.dataSources?.builtin?.hosts || 0} 条线路）`),
-          h('option', { value: 'network', selected: setting.dataSource === 'network' }, config.dataSources?.network?.configured ? '网络 API（JM_API_BASE）' : '网络 API（当前单线路）'),
-          h('option', { value: 'mixed', selected: setting.dataSource === 'mixed' }, `混合故障切换（${config.dataSources?.mixed?.hosts || 0} 条线路）`)),
-        h('div', { class: 'hint' }, 'Web 无法在浏览器进程中嵌入 Android 的 Java 客户端；“内置直连”由同协议的 Node 适配器完成，包含签名、AES 解密、Cookie 与域名故障切换。'))));
-  } else {
-    const error = configResult.status === 'rejected' ? configResult.reason : new Error('数据源响应格式异常');
-    sections.push(h('div', { class: 'setting-group' }, groupTitle('数据源'),
-      h('div', { class: 'setting-item' }, h('div', { class: 'hint' }, error?.message || '无法读取数据源配置'))));
-  }
-  page.replaceChildren(pageTitle('网络与 DoH'), ...sections);
+  const data = doh.value, restricted = data?.restricted === true;
+  const authorized = !restricted && Array.isArray(data?.providers);
+  const access = data?.opsLogin || doh.reason?.opsLogin;
+  const info = restricted ? 'DoH 设置仅限站点管理员'
+    : operationalErrorMessage(doh.reason, '无法读取全站 DNS 设置');
+  const management = authorized ? dnsControls(data, ctx, secret, reopen)
+    : h('section', { class: 'setting-group' }, h('div', { class: 'setting-item' },
+      heading('全站 DNS'), restricted ? hint(data.enabled ? '已启用 DNS over HTTPS' : '正在使用系统 DNS') : null, hint(info),
+      access ? h('details', { class: 'ops-details', open: !!secret },
+        h('summary', null, '站长管理'), opsForm(ctx, reopen)) : null,
+      !restricted && !access ? h('button', { class: 'btn', onclick: ctx.refresh }, '重新读取') : null));
+  page.replaceChildren(pageTitle('网络设置'), personalSource(config, ctx), management, timestamp());
 }
 
-export async function logsView(root, _m, query, ctx, secret = '') {
-  const reopen = value => { root.replaceChildren(); return logsView(root, _m, query, ctx, value); };
-  const page = h('div', { class: 'page page-medium' }, pageTitle('运行日志'), loadingBox()); root.append(page);
-  try {
-    const data = await opsRequest(`/logs?limit=${Math.max(20, Math.min(500, Number(query.get('limit')) || 200))}`, { signal: ctx?.signal }, secret);
-    if (isViewInactive(ctx)) return;
-    const logs = Array.isArray(data?.logs) ? data.logs : [];
-    const pre = h('pre', { class: 'log-viewer' }, logs
-      .filter((item) => item && typeof item === 'object')
-      .map((item) => `${String(item.time || '')} [${String(item.level || 'info')}] ${String(item.message || '')}`)
-      .join('\n'));
-    const copyButton = h('button', { class: 'btn' }, '复制');
-    const clearButton = h('button', { class: 'btn' }, '清空');
-    copyButton.onclick = async () => {
-      copyButton.disabled = true;
-      try {
-        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') throw new Error('当前浏览器不支持剪贴板写入');
-        await navigator.clipboard.writeText(pre.textContent || '');
-        if (!isViewInactive(ctx)) toast('日志已复制');
-      } catch (error) {
-        if (!isViewInactive(ctx)) toast(error?.message || '复制失败，请手动选择日志');
-      } finally {
-        if (!isViewInactive(ctx) && copyButton.isConnected) copyButton.disabled = false;
-      }
-    };
-    clearButton.onclick = async () => {
-      clearButton.disabled = true;
-      try {
-        await opsRequest('/logs', { method: 'DELETE', signal: ctx?.signal }, secret);
-        if (!isViewInactive(ctx)) {
-          pre.textContent = '';
-          toast('运行日志已清空');
-        }
-      } catch (error) {
-        if (!isViewInactive(ctx) && !isAbort(error)) toast(operationalErrorMessage(error, '清空日志失败'));
-      } finally {
-        if (!isViewInactive(ctx) && clearButton.isConnected) clearButton.disabled = false;
-      }
-    };
-    page.replaceChildren(pageTitle('运行日志'), h('div', { class: 'setting-actions log-actions' },
-      copyButton, clearButton, opsExit(ctx, secret)), pre);
-  } catch (error) {
-    if (!isViewInactive(ctx) && !isAbort(error)) {
-      page.replaceChildren(pageTitle('运行日志'), errorBox(operationalErrorMessage(error, '无法读取运行日志')),
-        ...(error.opsLogin ? [opsForm(ctx, reopen)] : []));
+function logReview(entries, ctx, secret, refresh) {
+  const logs = entries.filter(entry => entry && typeof entry.message === 'string');
+  const detail = h('details', { class: 'ops-details log-detail' });
+  const count = h('div', { class: 'log-counts' });
+  const last = h('div', { class: 'hint' });
+  const notice = h('div', { role: 'status', class: 'operation-status' });
+  const pre = h('pre', { class: 'log-viewer', tabindex: 0 });
+  const severity = value => ['error', 'fatal'].includes(value) ? 'error' : ['warn', 'warning'].includes(value) ? 'warn' : 'info';
+  const filter = h('select', { class: 'input', 'aria-label': '日志级别' },
+    h('option', { value: 'all' }, '全部级别'), h('option', { value: 'error' }, '仅错误'), h('option', { value: 'warn' }, '仅警告'));
+  const copy = h('button', { class: 'btn' }, '复制所选日志');
+  const clear = h('button', { class: 'btn destructive' }, '清空运行日志');
+  const reload = h('button', { class: 'btn', onclick: refresh }, icon('refresh-cw', 15), '刷新');
+  function list() {
+    const selection = logs.filter(entry => !filter.value || filter.value === 'all' || severity(entry.level) === filter.value);
+    pre.textContent = selection.map(item => String(item.time || '') + ' [' + String(item.level || 'info') + '] ' + item.message).join('\n')
+      || '此级别暂无记录';
+    pre.scrollTop = 0;
+    copy.disabled = !selection.length;
+  }
+  function summarize() {
+    const errors = logs.filter(row => severity(row.level) === 'error').length;
+    const warnings = logs.filter(row => severity(row.level) === 'warn').length;
+    const metric = (n, label, kind) => h('div', { class: kind }, h('b', null, n), label);
+    count.replaceChildren(metric(logs.length, '条记录'), metric(errors, '错误', errors ? 'has-error' : ''),
+      metric(warnings, '警告', warnings ? 'has-warning' : ''));
+    const date = new Date(logs.at(-1)?.time);
+    last.textContent = !logs.length ? '内存中暂无日志' : Number.isFinite(date.getTime()) ? '最后一条 · ' + date.toLocaleString('zh-CN') : '';
+    if (!logs.length) detail.open = false;
+    detail.hidden = clear.hidden = !logs.length;
+    list();
+  }
+  filter.onchange = list;
+  copy.onclick = async () => {
+    if (copy.disabled) return;
+    copy.disabled = true;
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') throw new Error('unavailable');
+      await navigator.clipboard.writeText(pre.textContent);
+      if (!isViewInactive(ctx)) toast('已复制所选日志');
+    } catch (_) {
+      if (!isViewInactive(ctx)) toast('请在原文中手动选择复制');
+    } finally {
+      if (!isViewInactive(ctx)) copy.disabled = false;
     }
-  }
-}
-
-export function extractCodeView(root) {
-  const page = h('div', { class: 'page settings-page' }, pageTitle('提取漫画编码'));
-  const input = h('textarea', { class: 'input', rows: 8, placeholder: '粘贴包含 JM123456、album/123456 或普通数字的文字' });
-  const result = h('div', { class: 'setting-group' });
-  const extract = () => {
-    const ids = [...new Set([...input.value.matchAll(/(?:JM\s*|album\/|photo\/)?(\d{3,10})/gi)].map((x) => x[1]))].slice(0, 50);
-    result.replaceChildren(...ids.map((id) => h('a', { class: 'setting-item advanced-link', href: `#/album/${id}` }, `JM${id}`, h('span', { class: 'arr' }, '打开 ›'))));
-    if (!ids.length) result.append(h('div', { class: 'empty' }, '没有识别到漫画编号'));
   };
-  page.append(input, h('div', { class: 'setting-actions extract-actions' },
-    h('button', { class: 'btn primary', onclick: extract }, '提取'),
-    h('button', { class: 'btn', onclick: async () => { try { input.value = await navigator.clipboard.readText(); extract(); } catch (_) { toast('无法读取剪贴板，请手动粘贴'); } } }, '读取剪贴板')),
-  result); root.append(page);
+  clear.onclick = async () => {
+    if (clear.disabled || !logs.length) return;
+    const yes = await confirmDialog({
+      title: '清空全部运行日志？', message: '将清除服务内存中的所有日志，不只清除筛选或显示的记录，无法撤销。',
+      confirmText: '全部清空', danger: true, trigger: clear,
+    });
+    if (!yes || clear.disabled || isViewInactive(ctx)) return;
+    reload.disabled = clear.disabled = true;
+    notice.textContent = '正在清空…';
+    try {
+      const out = await opsRequest('/logs', { method: 'DELETE', signal: ctx?.signal }, secret);
+      if (isViewInactive(ctx)) return;
+      if (out?.ok !== true) throw new Error('missing confirmation');
+      logs.length = 0;
+      summarize();
+      notice.textContent = '已清空 · ' + clock.format(new Date());
+    } catch (error) {
+      if (!isViewInactive(ctx)) notice.textContent = operationalErrorMessage(error, '清空结果未确认，请先刷新核对。');
+    } finally {
+      if (!isViewInactive(ctx)) reload.disabled = false;
+    }
+  };
+  detail.append(h('summary', null, '查看日志原文'),
+    h('div', { class: 'log-actions' }, filter, copy), pre);
+  summarize();
+  return h('section', { class: 'setting-group log-summary' },
+    h('div', { class: 'setting-item' },
+      h('div', { class: 'ops-row' }, heading('最近记录'), reload), count, last, timestamp(), notice),
+    detail, h('div', { class: 'setting-item setting-row' }, clear, opsExit(ctx, secret)));
 }
 
-export async function aboutView(root, _m, _q, ctx) {
-  const page = h('div', { class: 'page settings-page' }, pageTitle('更新与关于'), loadingBox()); root.append(page);
-  try {
-    const healthRequest = async () => {
-      const response = await fetch('/healthz', { signal: ctx?.signal });
-      if (!response.ok) {
-        const error = new Error(`健康检查失败（${response.status}）`);
-        error.status = response.status;
-        throw error;
-      }
-      let value;
-      try { value = await response.json(); } catch (_) { throw new Error('健康检查返回了无法识别的数据'); }
-      if (!value || typeof value !== 'object' || typeof value.ok !== 'boolean') {
-        throw new Error('健康检查响应格式异常');
-      }
-      return value;
-    };
-    const [health, update] = await Promise.all([healthRequest(), apiRequest('/update', { signal: ctx?.signal })]);
+export async function logsView(root, m, query, ctx, secret = '') {
+  const reopen = value => {
     if (isViewInactive(ctx)) return;
-    if (!update || typeof update !== 'object' || Array.isArray(update)) throw new Error('更新检查响应格式异常');
-    const currentVersion = typeof update.currentVersion === 'string' ? update.currentVersion : '1.0.0';
-    const latestVersion = typeof update.latestVersion === 'string' ? update.latestVersion : currentVersion;
-    const updateMessage = typeof update.message === 'string' ? update.message : '';
-    const updateAvailable = update.available === true;
-    const updateUrl = updateAvailable ? safeUpdateUrl(update.url) : '';
-    page.replaceChildren(pageTitle('更新与关于'), h('div', { class: 'setting-group' },
-      h('div', { class: 'setting-item' }, h('div', { class: 'lab' }, `JM Web ${currentVersion}`), h('div', { class: 'hint' }, health.ok ? '服务运行正常' : '服务状态异常')),
-      h('div', { class: 'setting-item' }, h('div', { class: 'lab' }, updateAvailable ? `发现新版本 ${latestVersion}` : '当前已是最新版本'), h('div', { class: 'hint' }, updateMessage)),
-      updateUrl ? h('a', { class: 'setting-item advanced-link', href: updateUrl, target: '_blank', rel: 'noopener noreferrer' }, '查看更新', h('span', { class: 'arr' }, '↗')) : null,
-      h('div', { class: 'setting-item' }, h('div', { class: 'hint' }, '参照 jmcomic-next 与 jm-mobile 的公开协议和用户体验，以响应式 Web/PWA 方式重新实现。'))));
+    root.replaceChildren();
+    return logsView(root, m, query, ctx, value);
+  };
+  const title = pageTitle('运行日志');
+  const page = h('div', { class: 'page settings-page ops-page' }, title, loadingBox());
+  root.append(page);
+  try {
+    const limit = Math.max(20, Math.min(500, Number(query.get('limit')) || 200));
+    const data = await opsRequest('/logs?limit=' + limit, { signal: ctx.signal }, secret);
+    if (isViewInactive(ctx)) return;
+    if (!Array.isArray(data?.logs)) throw new Error('invalid response');
+    page.replaceChildren(title, logReview(data.logs, ctx, secret, () => reopen(secret)));
   } catch (error) {
-    if (!isViewInactive(ctx) && !isAbort(error)) {
-      page.replaceChildren(pageTitle('更新与关于'), errorBox(error?.message || '无法读取版本与健康状态'));
-    }
+    if (isViewInactive(ctx) || isAbort(error)) return;
+    const denied = error?.status === 403;
+    page.replaceChildren(title, denied
+      ? h('section', { class: 'setting-group' }, h('div', { class: 'setting-item' },
+        heading('仅站长可查看'), hint(secret ? operationalErrorMessage(error) : '请输入管理口令以查看服务运行记录。'),
+        error.opsLogin ? opsForm(ctx, reopen) : hint('此入口未启用远程管理。')))
+      : errorBox(operationalErrorMessage(error, '无法读取运行日志'), ctx.refresh));
   }
+}
+
+export function extractCodeView(root, m, q, ctx) {
+  const page = h('div', { class: 'page settings-page extract-page' }, pageTitle('识别编号'));
+  const input = h('textarea', { class: 'input', rows: 5, id: 'extract-input', maxlength: 100000, dataset: { clipboardPrivate: 'true' },
+    placeholder: '例如 JM123456、album/123456 或一串数字' });
+  const result = h('div', { class: 'setting-group extract-results', hidden: true });
+  const status = h('div', { class: 'operation-status', role: 'status' });
+  const clear = () => { result.hidden = true; result.replaceChildren(); status.textContent = ''; };
+  const extract = () => {
+    clear();
+    const ids = new Set();
+    for (const [id] of input.value.matchAll(/\d+/g)) {
+      if (id.length >= 3 && id.length <= 10) ids.add(id);
+      if (ids.size > 50) break;
+    }
+    if (!ids.size) { status.textContent = '没有识别到 3 至 10 位编号，请检查输入。'; return; }
+    status.textContent = ids.size > 50 ? '只显示前 50 个不同编号' : '找到 ' + ids.size + ' 个编号';
+    result.replaceChildren(...[...ids].slice(0, 50).map(id =>
+      h('a', { class: 'setting-item advanced-link', href: '#/album/' + id }, 'JM' + id, icon('chevron-right', 16))));
+    result.hidden = false;
+  };
+  input.oninput = clear;
+  const paste = h('button', { class: 'btn', type: 'button', onclick: async () => {
+    if (paste.disabled) return;
+    paste.disabled = true;
+    const previous = input.value;
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (isViewInactive(ctx) || previous !== input.value) return;
+      if (clip.length > 100000) { status.textContent = '内容过长，请分段粘贴。'; return; }
+      if (!clip.trim()) { status.textContent = '剪贴板里没有文字。'; return; }
+      input.value = clip;
+      extract();
+    } catch (_) {
+      if (!isViewInactive(ctx)) status.textContent = '无法读取剪贴板，请手动粘贴。';
+    } finally { paste.disabled = false; }
+  } }, '粘贴并识别');
+  page.append(h('div', { class: 'setting-group' }, h('div', { class: 'setting-item' },
+    h('label', { class: 'lab', for: 'extract-input' }, '链接或文字'), input,
+    h('div', { class: 'setting-actions' }, h('button', { class: 'btn primary', onclick: extract }, '识别编号'), paste),
+    status)), result);
+  root.append(page);
+}
+
+async function healthRequest(signal) {
+  const response = await fetch('/healthz', { signal, cache: 'no-store' });
+  if (!response.ok) return '健康检查失败（' + response.status + '）';
+  const data = await response.json();
+  if (typeof data?.ok !== 'boolean') throw new Error('invalid response');
+  return data.ok ? '服务运行正常' : '服务状态异常';
+}
+
+export async function aboutView(root, m, q, ctx) {
+  const health = h('p', { class: 'hint', role: 'status' }, '正在检查服务…');
+  const version = heading('JM Web');
+  const update = h('div', { class: 'setting-item update-state', role: 'status' }, '正在读取版本…');
+  const refresh = h('button', { class: 'btn', onclick: ctx.refresh }, icon('refresh-cw', 16), '重新检查');
+  const page = h('div', { class: 'page settings-page about-page' }, pageTitle('关于'),
+    h('section', { class: 'setting-group' },
+      h('div', { class: 'setting-item about-version' }, version, health), update,
+      h('div', { class: 'setting-item ops-row' }, refresh,
+        h('a', { class: 'btn ghost', href: '#/feedback' }, '反馈留言'))));
+  root.append(page);
+  // 一个探测慢或失败时，不阻塞另一个；可选的更新源也不代表本站健康状态。
+  const check = healthRequest(ctx.signal).catch(() => '服务状态暂时无法确认').then(value => {
+    if (!isViewInactive(ctx)) health.textContent = value;
+  });
+  try {
+    const data = await apiRequest('/update', { signal: ctx.signal, cache: 'no-store' });
+    if (isViewInactive(ctx)) return;
+    if (typeof data?.currentVersion !== 'string' || !data.currentVersion || typeof data.available !== 'boolean') {
+      throw new Error('invalid response');
+    }
+    version.textContent = 'JM Web ' + data.currentVersion;
+    const label = data.available ? '发现新版本 ' + (data.latestVersion || '')
+      : ({ manual: '手动更新', unavailable: '未能检查更新', current: '当前已是最新版本' }[data.status] || '版本信息');
+    const url = data.available && safeUpdateUrl(data.url);
+    update.replaceChildren(heading(label), ...(data.message ? [hint(String(data.message))] : []),
+      ...(url ? [h('a', { class: 'advanced-link', href: url, target: '_blank', rel: 'noopener noreferrer' }, '查看发布说明 ↗')] : []));
+  } catch (_) {
+    if (!isViewInactive(ctx)) update.textContent = '版本信息暂不可用';
+  }
+  await check;
+  if (!isViewInactive(ctx)) page.append(timestamp());
 }

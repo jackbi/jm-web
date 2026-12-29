@@ -274,6 +274,7 @@ class MockServerResponse extends EventEmitter {
       else process.env.JMW_UPDATE_REPO = originalRepo;
       console.error = originalConsoleErrorForUpdate;
     }
+    assert.strictEqual(degradedUpdate.status, 'unavailable');
     assert.strictEqual(degradedUpdate.message, '更新检查暂时不可用，请稍后重试。');
     assert.ok(!JSON.stringify(degradedUpdate).includes(updateSecret));
     assert.ok(updateDiagnostic.includes(updateSecret));

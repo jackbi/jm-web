@@ -140,10 +140,210 @@ async function messages({createTab,origin}) {
   console.log('浏览优先、结果未知阻止重发、草稿跨返回、独立站长验证及口令不进入公共 GET/存储通过');
 }
 
+async function entry({ createTab, origin }) {
+  const tab = await createTab(640, 320);
+  let gate = true, submitted = 0, authCount = 0;
+  await tab.addInitScript(() => {
+    if (!sessionStorage.initialized) {
+      sessionStorage.initialized = 'true';
+      localStorage.jmw_setting = JSON.stringify({ clipboardAutoDetectEnabled: false, hideRecent: false });
+    }
+  });
+  await tab.route('**/api/me', r => gate
+    ? r.fulfill({status:401,json:{needAuth:true}})
+    : r.fulfill({json:{user:null}}));
+  await tab.route('**/api/auth', async r => {
+    authCount++;
+    gate = false;
+    await r.fulfill({json:{ok:true}});
+  });
+  await tab.route('**/api/home**', r => { submitted++; return r.continue(); });
+  await tab.goto(origin + '/#/');
+  const password = tab.locator('#password-gate-input');
+  const onboarding = tab.locator('.onboarding-overlay');
+  await password.waitFor();
+  assert(!await password.evaluate(el => document.activeElement === el));
+  assert.equal(await onboarding.count(),0);
+  assert.equal(await tab.locator('.continue-card').count(),0);
+  await password.fill('test-secret');
+  await password.press('Enter');
+  await onboarding.waitFor();
+  assert.equal(await password.count(),0);
+  assert.equal(await onboarding.locator('input, select').count(),0);
+  assert.equal(submitted,0);
+  assert.equal(authCount,1);
+  assert.equal(await tab.locator('.continue-card').count(),0);
+  await tab.keyboard.press('Tab');
+  assert(await onboarding.locator('button').evaluate(el => {
+    const b = el.getBoundingClientRect();
+    return el === document.activeElement && b.top >= 0 && b.bottom <= innerHeight;
+  }));
+  await tab.keyboard.press('Enter');
+  await tab.locator('.continue-card').first().waitFor();
+  const settings = await tab.evaluate(() => JSON.parse(localStorage.jmw_setting));
+  assert(settings.onboardingCompleted && settings.nsfwWarningDismissed);
+  assert(!settings.clipboardAutoDetectEnabled && !settings.autoSignInEnabled);
+  await tab.evaluate(() => {
+    for (let i = 0; i < 3; i++) window.dispatchEvent(new Event('jmw-access-required'));
+  });
+  await password.waitFor();
+  assert.equal(await password.count(),1);
+  assert.equal(await tab.locator('.continue-card').count(),0);
+  await password.fill('test-secret');
+  await password.press('Enter');
+  await tab.locator('.continue-card').first().waitFor();
+  assert.equal(await onboarding.count(),0);
+  assert.equal(authCount,2);
+  await tab.context().close();
+  console.log('横屏门禁、首次必要确认、验证前无历史、并发失效只重开一个口令层通过');
+}
+
+async function operations({ createTab, origin }) {
+  const tab = await createTab(320,600);
+  const key = 'owner-in-memory';
+  const access = [];
+  let change = 0, probe = 0, clear = 0, reads = 0, healthy = false;
+  const doh = { current:'a', providers:[{id:'a',name:'A'},{id:'custom',name:'自定义'}], enabled:false };
+  await tab.route('**/api/**', r => {
+    const req = r.request();
+    const url = new URL(req.url());
+    const secret = req.headers()['x-jmw-ops'];
+    const auth = secret === key;
+    const respond = (json,status=200) => r.fulfill({json,status});
+    const deny = () => respond({opsLogin:true},403);
+    if (secret || url.href.includes(key)) access.push([url.pathname,auth,url.href.includes(key)]);
+    switch (url.pathname.slice(5)) {
+      case 'config': return respond({ dataSources:{ builtin:{hosts:2},mixed:{hosts:4},network:{available:false} } });
+      case 'doh':
+        if (!auth) return secret ? deny() : respond({restricted:true,opsLogin:true});
+        if (req.method()==='GET') return respond(doh);
+        change++;
+        if (change === 1) return respond({});
+        return respond({...doh,enabled:true});
+      case 'doh/test':
+        probe++;
+        return respond({ms:65,addresses:['192.0.2.1']});
+      case 'logs':
+        if (!auth) return deny();
+        if (req.method() === 'DELETE') { clear++; return respond(clear === 1 ? {} : {ok:true}); }
+        reads++;
+        return respond({ logs:['info','warn','error'].map((level,index) => ({
+          time: new Date(1234567890000 + index).toISOString(), level, message:'line-' + index,
+        })) });
+      case 'update':
+        return respond({currentVersion:'1.2.3',latestVersion:'1.3.0',available:healthy,status:healthy?'available':'unavailable',
+          url:'https://example.invalid/not-an-update'});
+      default: return r.continue();
+    }
+  });
+  await tab.route('**/healthz', r => r.fulfill({status:healthy?200:503,json:{ok:healthy}}));
+  const login = async () => {
+    const form = tab.locator('.ops-auth');
+    await form.locator('input').fill(key);
+    await form.locator('button').click();
+  };
+  await tab.goto(origin + '/#/network');
+  const select = tab.locator('#personal-source');
+  await select.selectOption('mixed');
+  assert.equal(await tab.evaluate(() => JSON.parse(localStorage.jmw_setting).dataSource),'mixed');
+  assert.equal(await tab.locator('.ops-settings').count(),0);
+  assert.equal(change,0);
+  await tab.locator('.ops-details summary').click();
+  await login();
+  const test = tab.getByText('保存并测速');
+  await test.click();
+  const status = tab.locator('.ops-page .operation-status');
+  await status.filter({hasText:'保存结果未确认'}).waitFor();
+  assert(await test.isDisabled());
+  assert.equal(probe,0);
+  await tab.getByRole('button',{name:'重新读取'}).click();
+  await test.click();
+  await status.filter({hasText:'解析成功'}).waitFor();
+  assert.deepEqual([change,probe],[2,1]);
+  await tab.getByText('退出管理').click();
+  await tab.locator('.ops-details summary').waitFor();
+  assert.equal(await tab.locator('.ops-settings').count(),0);
+  assert.equal(await select.inputValue(),'mixed');
+  await tab.goto(origin + '/#/logs?limit=35');
+  await login();
+  const summary = tab.locator('.log-counts b');
+  await summary.first().waitFor();
+  assert.deepEqual(await summary.allTextContents(),['3','1','1']);
+  const pre = tab.locator('.log-viewer');
+  assert(!await pre.isVisible());
+  await tab.locator('.log-detail summary').click();
+  await tab.getByLabel('日志级别').selectOption('warn');
+  assert.match(await pre.innerText(),/line-1/);
+  assert.doesNotMatch(await pre.innerText(),/line-[02]/);
+  const wipe = tab.getByRole('button',{name:'清空运行日志'});
+  await wipe.click();
+  await tab.keyboard.press('Escape');
+  assert.equal(clear,0);
+  await wipe.click();
+  await tab.getByRole('button',{name:'全部清空'}).click();
+  await status.filter({hasText:'清空结果未确认'}).waitFor();
+  assert(await wipe.isDisabled());
+  assert.equal(clear,1);
+  await tab.locator('.log-summary').getByRole('button',{name:'刷新'}).click();
+  await wipe.click();
+  await tab.getByRole('button',{name:'全部清空'}).click();
+  await status.filter({hasText:'已清空'}).waitFor();
+  assert.equal(reads,2);
+  assert.deepEqual(await summary.allTextContents(),['0','0','0']);
+  await tab.getByText('退出管理').click();
+  await tab.locator('.ops-auth').waitFor();
+  assert.equal(await tab.locator('.log-summary').count(),0);
+  await tab.goto(origin + '/#/about');
+  await tab.getByText('健康检查失败（503）').waitFor();
+  await tab.getByText('JM Web 1.2.3',{exact:true}).waitFor();
+  await tab.getByText('未能检查更新').waitFor();
+  healthy = true;
+  await tab.getByText('重新检查').click();
+  await tab.getByText('服务运行正常').waitFor();
+  await tab.getByText('发现新版本 1.3.0').waitFor();
+  assert.equal(await tab.locator('.about-page a[target]').count(),0);
+  assert(access.length > 5 && access.every(([path,valid,url]) =>
+    ['/api/logs','/api/doh','/api/doh/test'].includes(path) && valid && !url));
+  assert(!await tab.evaluate(k=>[localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(k)),key));
+  assert(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await tab.context().close();
+  console.log('本机线路与全站权限、保存不明不连测、日志汇总筛选与清空核对、独立健康与更新状态通过');
+}
+
+async function extract({createTab,origin}) {
+  const tab = await createTab(320,625);
+  await tab.addInitScript(() => {
+    window.reads = 0;
+    Object.defineProperty(navigator,'clipboard',{value:{readText:async () => {
+      window.reads++;
+      return 'JM1234 album/1234 photo/4567 12345678901234';
+    }}});
+  });
+  await tab.goto(origin + '/#/extract');
+  const field = tab.locator('#extract-input');
+  await field.fill('JM0987');
+  assert.equal(await tab.evaluate(()=>window.reads),0);
+  assert.equal(await tab.locator('.extract-results a').count(),0);
+  await tab.getByRole('button',{name:'识别编号',exact:true}).click();
+  const ids = () => tab.locator('.extract-results a').evaluateAll(els=>els.map(el=>el.hash));
+  assert.deepEqual(await ids(),['#/album/0987']);
+  await field.fill('无');
+  assert.deepEqual(await ids(),[]);
+  await tab.getByText('粘贴并识别').click();
+  await tab.locator('.extract-results a').last().waitFor();
+  assert.deepEqual(await ids(),['#/album/1234','#/album/4567']);
+  assert.equal(await tab.evaluate(()=>window.reads),1);
+  await tab.context().close();
+  console.log('显式粘贴、编号去重、超长数字不拆分与结果失效通过');
+}
+
 async function run(engine) {
   await withSite(engine, async site => {
     await statistics(site);
     await messages(site);
+    await entry(site);
+    await operations(site);
+    await extract(site);
   });
 }
 if (require.main === module) {

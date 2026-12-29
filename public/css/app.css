@@ -1946,8 +1946,31 @@ body.reading #main { padding: 0; }
 .setting-actions .btn { white-space: nowrap; }
 .setting-actions-wrap { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .settings-footnote { text-align: center; color: var(--text-2); font-size: 12px; padding: 20px 0 8px; line-height: 1.65; }
-.log-actions { margin: 0 0 12px; }
-.extract-actions { margin: 12px 0; }
+.ops-page .setting-item, .about-page .setting-item { overflow-wrap: anywhere; }
+.ops-time { display: block; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.ops-page > .ops-time, .about-page > .ops-time { text-align: center; }
+.ops-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.ops-row h2.lab { margin: 0; }
+.ops-auth .input { flex: 1 1 210px; width: 100%; min-width: 0; }
+.ops-page .lab + .input, .extract-page .lab + .input { display: block; width: 100%; margin-top: 10px; }
+.ops-page .btn, .extract-page .btn, .about-page .btn { min-height: 44px; }
+.ops-settings .operation-status:not(:empty) + .btn { margin-top: 10px; }
+.ops-details { margin-top: 8px; }
+.ops-details summary { padding: 12px 0; cursor: pointer; color: var(--action); font-weight: 600; font-size: 14px; }
+.log-counts { display: flex; gap: 8px; padding: 18px 0; }
+.log-counts > div { flex: 1; font-size: 13px; color: var(--text-2); }
+.log-counts b { display: block; font-size: 26px; color: var(--text); font-variant-numeric: tabular-nums; }
+.log-counts .has-error b { color: var(--action-danger); }
+.log-counts .has-warning b { color: var(--action); }
+.log-summary time { margin-top: 4px; }
+.log-detail { border-bottom: 1px solid var(--line); padding: 0 16px 8px; }
+.log-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.log-actions .input { flex: 1 1 128px; min-width: 0; }
+.about-page .about-version .lab { font-size: 24px; letter-spacing: -.035em; }
+.update-state .hint { white-space: pre-line; }
+.extract-results .advanced-link, .about-page .advanced-link { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.extract-results .advanced-link:hover { background: var(--bg-soft); }
+.about-page .advanced-link { margin-top: 8px; color: var(--action); }
 .setting-item h2.lab { margin: 0 0 6px; font-size: 16px; }
 .lock-pattern { padding: 0 16px; }
 .lock-pattern[open] { padding-bottom: 16px; }
@@ -2086,10 +2109,21 @@ body.reading #main { padding: 0; }
   background: color-mix(in srgb, #07080c 86%, transparent);
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
 }
-.onboarding-overlay { z-index: 9900; }
+.onboarding-overlay { z-index: 9900; background: var(--bg); }
+.onboarding-overlay:focus, [aria-labelledby="password-gate-title"]:focus { outline: 0; }
 .local-lock-card, .onboarding-card { width: min(440px, 100%); margin: auto; padding: 26px; display: grid; gap: 14px; text-align: center; }
 .onboarding-card { text-align: left; }
-.onboarding-step { color: var(--primary); font-size: 11px; font-weight: 760; letter-spacing: .1em; }
+.access-card { width: min(380px,100%); margin: auto; padding: 26px; }
+.access-card h2, .onboarding-card h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 21px; letter-spacing: -.02em; }
+.access-card label { display: block; font-size: 14px; margin: 20px 0 8px; }
+.access-card .err { color: var(--action-danger); font-size: 13px; min-height: 22px; margin: 4px 0; overflow-wrap: anywhere; }
+.access-card .input { min-height: 46px; font-size: 16px; }
+.onboarding-card p { margin: 0; color: var(--text-2); line-height: 1.65; }
+.onboarding-card .btn, .access-card .btn { min-height: 46px; }
+@media (max-height: 380px), (max-width: 359px) {
+  .onboarding-card, .access-card { padding: 18px; }
+  .access-card label { margin-top: 12px; }
+}
 .lock-method-controls { display: grid; gap: 12px; text-align: left; }
 .lock-method { display: grid; gap: 8px; }
 .lock-method .lab { margin: 0; font-size: 13px; font-weight: 640; color: var(--text-2); }

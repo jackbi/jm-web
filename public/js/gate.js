@@ -24,7 +24,7 @@ export function passwordGate(onSuccess) {
     id: inputId, class: 'input', type: 'password', placeholder: '访问口令',
     autocomplete: 'current-password', 'aria-describedby': errorId,
   });
-  const btn = h('button', { class: 'btn primary block' }, '进 入');
+  const btn = h('button', { class: 'btn primary block', type: 'submit' }, '验证并进入');
   const appRoot = document.getElementById('app');
   const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const appHadInert = !!(appRoot && appRoot.hasAttribute('inert'));
@@ -50,32 +50,29 @@ export function passwordGate(onSuccess) {
     },
   },
     h('form', {
-      class: 'card', style: 'max-width:360px;width:100%;margin:auto;padding:28px',
+      class: 'card access-card',
       onsubmit: async (e) => {
         e.preventDefault();
         if (btn.disabled) return;
-        btn.disabled = true;
+        if (!input.value) { overlay.querySelector('.err').textContent = '请输入访问口令'; return; }
+        btn.disabled = true; btn.textContent = '验证中…';
         try {
           await api.auth(input.value);
+          input.value = '';
           cleanup(true);
           onSuccess();
         } catch (err) {
           const msg = overlay.querySelector('.err');
           msg.textContent = err.message;
         } finally {
-          btn.disabled = false;
+          btn.disabled = false; btn.textContent = '验证并进入';
         }
       },
     },
-      h('h2', { id: titleId, style: 'display:flex;align-items:center;justify-content:center;gap:8px;margin:2px 0 18px' }, icon('lock', 22), 'JM Web 访问验证'),
-      h('label', { for: inputId, style: 'display:block;font-size:13px;color:var(--text-2);margin-bottom:6px' }, '访问口令'),
-      input,
-      h('div', {
-        id: errorId, class: 'err', role: 'alert', 'aria-live': 'assertive',
-        style: 'color:var(--danger);font-size:12.5px;margin-top:8px;min-height:18px',
-      }),
-      h('div', { style: 'margin-top:14px' }, btn),
-      h('p', { style: 'font-size:12px;color:var(--text-2);text-align:center;margin-top:12px' }, '此站点已开启访问口令保护'),
+      h('h2', { id: titleId }, icon('lock', 21), 'JM Web 访问验证'),
+      h('label', { for: inputId }, '访问口令'), input,
+      h('div', { id: errorId, class: 'err', role: 'alert', 'aria-live': 'assertive' }),
+      btn,
     ),
   );
 
@@ -106,7 +103,8 @@ export function passwordGate(onSuccess) {
   // 防止启动阶段已排队的页面聚焦 RAF 抢回焦点。
   focusRaf = requestAnimationFrame(() => {
     focusRaf = 0;
-    if (!cleaned && overlay.isConnected) initialFocusTarget.focus({ preventScroll: true });
+    if (cleaned || !overlay.isConnected || [input, btn, overlay].includes(document.activeElement)) return;
+    initialFocusTarget.focus({ preventScroll: true });
   });
 
   return cleanup;

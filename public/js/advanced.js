@@ -1156,72 +1156,41 @@ function handleClipboardPaste(event) {
   document.body.append(notice); setTimeout(() => notice.remove(), 12000);
 }
 
-function showOnboarding() {
-  if (setting.onboardingCompleted) return;
-  let step = 0;
-  const appRoot = typeof document !== 'undefined' ? document.getElementById('app') : null;
-  const modal = h('div', { class: 'onboarding-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': '新手引导' });
-  const card = h('div', { class: 'card onboarding-card', tabindex: '-1' });
-  const pages = [
-    ['欢迎使用 JM Web', '这是面向桌面与移动浏览器的完整阅读、收藏、离线与工具空间。'],
-    ['内容提示', '服务返回的内容可能不适合未成年人或公共场合。继续即表示你已了解并会遵守所在地规则。'],
-    ['选择偏好', '你可以稍后在设置中修改主题、阅读模式、过滤标签、应用锁和备份。'],
-  ];
-  const onKeyDown = (event) => {
-    if (event.key !== 'Tab' || typeof card.querySelectorAll !== 'function') return;
-    const focusable = [...card.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])')];
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && (document.activeElement === first || !card.contains(document.activeElement))) {
-      event.preventDefault();
-      last.focus({ preventScroll: true });
-    } else if (!event.shiftKey && (document.activeElement === last || !card.contains(document.activeElement))) {
-      event.preventDefault();
-      first.focus({ preventScroll: true });
-    }
-  };
-  const closeOnboarding = () => {
-    if (typeof document !== 'undefined') document.removeEventListener('keydown', onKeyDown, true);
-    if (appRoot && !locked) appRoot.inert = false;
-    document.body?.classList?.remove?.('modal-open');
-    modal.remove();
-  };
-  const render = () => {
-    const [title, text] = pages[step];
-    const primaryBtn = h('button', {
-      class: 'btn primary', type: 'button',
-      onclick: () => {
-        if (step < pages.length - 1) {
-          step++;
-          render();
-        } else {
-          updateSetting({ onboardingCompleted: true, nsfwWarningDismissed: true });
-          closeOnboarding();
-          if (!unlockedTasksDeferred) runUnlockedTasks();
-        }
-      },
-    }, step === pages.length - 1 ? '开始使用' : '继续');
-    card.replaceChildren(...[
-      h('div', { class: 'onboarding-step' }, `步骤 ${step + 1} / ${pages.length}`),
-      h('h2', { style: 'margin:0' }, title),
-      h('p', { style: 'margin:0;color:var(--text-2);line-height:1.65' }, text),
-      step === 2 ? h('div', { class: 'setting-group', style: 'margin:6px 0 0' },
-        h('div', { class: 'setting-item' }, toggleRow('自动签到', 'autoSignInEnabled')),
-        h('div', { class: 'setting-item' }, toggleRow('剪贴板编号检测', 'clipboardAutoDetectEnabled')),
-        h('div', { class: 'setting-item' }, toggleRow('显示 AI 入口', 'showAiEntry'))) : null,
-      h('div', { style: 'display:flex;justify-content:flex-end;gap:10px;margin-top:10px' },
-        step ? h('button', { class: 'btn', type: 'button', onclick: () => { step--; render(); } }, '上一步') : null,
-        primaryBtn),
-    ].filter(Boolean));
-    queueMicrotask(() => {
-      if (modal.isConnected !== false) primaryBtn.focus({ preventScroll: true });
-    });
-  };
-  if (appRoot) appRoot.inert = true;
-  document.body?.classList?.add?.('modal-open');
-  if (typeof document !== 'undefined') document.addEventListener('keydown', onKeyDown, true);
-  modal.append(card); document.body.append(modal); render();
+// 访问验证在先；首访确认之前不挂载业务视图，不展示历史或自动执行签到。
+export function showOnboarding(resume) {
+  if (setting.onboardingCompleted) return false;
+  if (document.querySelector('.onboarding-overlay')) return true;
+  const app = document.getElementById('app');
+  const previous = !!app?.inert;
+  if (app) app.inert = true;
+  const button = h('button', {
+    class: 'btn primary', type: 'button',
+    onclick: () => {
+      if (locked || button.disabled || document.getElementById('password-gate-input')) return;
+      button.disabled = true;
+      try { updateSetting({ onboardingCompleted: true, nsfwWarningDismissed: true }); }
+      catch (_) { toast('当前浏览器无法保存设置，下次打开将再次确认。'); }
+      if (app) app.inert = previous;
+      document.body.classList.remove('modal-open');
+      modal.remove();
+      if (resume) resume();
+      else if (!unlockedTasksDeferred) runUnlockedTasks();
+    },
+  }, '我已了解，继续');
+  const modal = h('div', {
+    class: 'onboarding-overlay', role: 'dialog', 'aria-modal': 'true',
+    'aria-labelledby': 'onboard-title', 'aria-describedby': 'onboard-notice', tabindex: '-1',
+    onkeydown: event => {
+      if (event.key === 'Tab') { event.preventDefault(); button.focus(); }
+    },
+  }, h('div', { class: 'card onboarding-card' },
+    h('h2', { id: 'onboard-title' }, '阅读前请确认'),
+    h('p', { id: 'onboard-notice' }, '服务返回的内容可能不适合未成年人或公共场合。继续即表示你已了解并会遵守所在地规则。'),
+    button));
+  document.body.classList.add('modal-open');
+  document.body.append(modal);
+  modal.focus({ preventScroll: true });
+  return true;
 }
 
 function lockSettingSignature(value = setting) {
@@ -1350,6 +1319,6 @@ export function installAdvancedRuntime() {
 }
 
 function runUnlockedTasks() {
-  if (locked) return;
+  if (locked || !setting.onboardingCompleted) return;
   autoSignIn();
 }

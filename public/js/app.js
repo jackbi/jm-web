@@ -10,7 +10,7 @@ import { NAV_STATE_KEY, hashRouteKey, rememberRouteEntry, backWithinApp } from '
 // advanced.js 承载本地应用锁，必须在任何网络探测前就绪，因此保持静态导入。
 import {
   blockedTagsView, paletteView, securityView, backupView, cacheView,
-  prepareAdvancedRuntime, installAdvancedRuntime, isLocalAppLocked,
+  prepareAdvancedRuntime, installAdvancedRuntime, isLocalAppLocked, showOnboarding,
 } from './advanced.js';
 
 applyTheme();
@@ -625,6 +625,7 @@ let applicationStarted = false;
 function startApplication() {
   accessGateOpen = false;
   if (applicationStarted) return;
+  if (showOnboarding(startApplication)) return;
   applicationStarted = true;
   app.classList.remove('checking-access');
   ensureInitialRouteEntry();

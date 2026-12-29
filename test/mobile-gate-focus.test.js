@@ -147,7 +147,8 @@ const { pathToFileURL } = require('url');
     createElementNS: (_namespace, tag) => new FakeHTMLElement(tag),
     createTextNode: (value) => new FakeText(value),
   };
-  global.requestAnimationFrame = () => 1;
+  let nextFrame;
+  global.requestAnimationFrame = cb => { nextFrame = cb; return 1; };
   global.cancelAnimationFrame = () => {};
   global.fetch = async () => new Response('{"ok":true}', {
     status: 200, headers: { 'Content-Type': 'application/json' },
@@ -160,6 +161,14 @@ const { pathToFileURL } = require('url');
   assert.strictEqual(priorEditable.focusCount, 0,
     '移动端门控挂载时不得重新聚焦此前 editable');
   await form.dispatch('submit', { preventDefault() {} });
+  assert.strictEqual(successCount, 0, '空值不得提交');
+  const field = form.find(node => node.tagName === 'INPUT');
+  field.focus();
+  nextFrame();
+  assert(global.document.activeElement === field, '手动聚焦后下一帧不得抢回焦点');
+  field.value = 'local-fixture';
+  await form.dispatch('submit', { preventDefault() {} });
+  assert.strictEqual(field.value, '', '验证后清空口令');
   assert.strictEqual(successCount, 1, '口令验证成功回调应正常执行');
   assert.strictEqual(priorEditable.focusCount, 0,
     '移动端口令验证完成后不得恢复到此前 editable');
