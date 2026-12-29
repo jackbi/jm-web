@@ -1,5 +1,6 @@
 // 高级功能：安全锁、备份、标签排除、主题调色、AI、DoH、日志与维护。
 import { api } from './api.js';
+import { backWithinApp } from './navigation.js';
 import {
   h, toast, errorBox, loadingBox, shouldAutoFocusEditable, confirmDialog, promptDialog, subpageBackLink,
   closeAllModals,
@@ -1378,14 +1379,19 @@ function normalizeSession(raw) {
 }
 
 export async function aiView(root, _m, _q, ctx) {
-  const page = h('div', { class: 'page ai-page' }); root.append(page);
+  const goBack = h('button', { class: 'icon-btn ai-back-link', type: 'button', 'aria-label': '返回上一页',
+    onclick: () => backWithinApp('#/advanced') }, icon('arrow-left', 21));
+  const page = h('div', { class: 'page ai-loading' }, goBack, loadingBox('正在连接助手…'));
+  root.append(page);
   let cfg;
   try { cfg = await jsonRequest('/ai/config', { signal: ctx?.signal }); }
   catch (error) {
-    if (!isViewInactive(ctx) && !isAbort(error)) page.append(errorBox(error.message));
+    if (!isViewInactive(ctx) && !isAbort(error)) page.replaceChildren(goBack, errorBox(error.message, ctx.refresh));
     return;
   }
   if (isViewInactive(ctx)) return;
+  page.className = 'page ai-page';
+  page.replaceChildren();
   const sessions = getAiSessions().map(normalizeSession);
   let current = sessions[0] || newAiSession();
   if (!sessions.length) sessions.push(current);
@@ -1397,6 +1403,11 @@ export async function aiView(root, _m, _q, ctx) {
   const toggleSidebar = (force) => {
     sidebarOpen = typeof force === 'boolean' ? force : !sidebarOpen;
     page.classList.toggle('sidebar-open', sidebarOpen);
+    const trigger = page.querySelector('.ai-mobile-menu');
+    trigger?.setAttribute('aria-expanded', String(sidebarOpen));
+    const main = page.querySelector('.ai-main');
+    if (main) main.inert = sidebarOpen;
+    (sidebarOpen ? sidebar.querySelector('.ai-sidebar-close') : trigger)?.focus({ preventScroll: true });
   };
   const onDrawerKeyDown = (event) => {
     if (event.key === 'Escape' && sidebarOpen) {
@@ -1405,9 +1416,12 @@ export async function aiView(root, _m, _q, ctx) {
     }
   };
   if (typeof document !== 'undefined') document.addEventListener('keydown', onDrawerKeyDown);
-  const conversation = h('div', { class: 'ai-conversation' });
-  const input = h('textarea', { class: 'input ai-input', rows: 3, placeholder: cfg.enabled ? '输入消息…' : '服务器未配置 AI_API_KEY' });
-  const personaSel = h('select', { class: 'input' }, h('option', { value: '' }, '默认人格'), ...getPersonas().map((p) => h('option', { value: p.id }, p.name)));
+  const conversation = h('div', { class: 'ai-conversation', role: 'region', 'aria-label': '对话记录', tabindex: '0' });
+  const input = h('textarea', {
+    class: 'input ai-input', disabled: !cfg.enabled, rows: cfg.enabled ? 2 : 1, 'aria-label': '消息',
+    placeholder: cfg.enabled ? '输入消息…' : '暂时只能查看历史对话',
+  });
+  const personaSel = h('select', { class: 'input', 'aria-label': '对话人格' }, h('option', { value: '' }, '默认人格'), ...getPersonas().map((p) => h('option', { value: p.id }, p.name)));
   const think = h('input', { type: 'checkbox' }); const web = h('input', { type: 'checkbox', disabled: !cfg.searchEnabled });
   const send = h('button', { class: 'btn primary', disabled: !cfg.enabled }, '发送');
   const stop = h('button', { class: 'btn', disabled: true }, '停止');
@@ -1458,7 +1472,7 @@ export async function aiView(root, _m, _q, ctx) {
     saveAiSessions([current, ...all].slice(0, 50));
   };
   const startNewSession = () => {
-    if (controller) return;
+    if (controller || !cfg.enabled) return;
     persist();
     current = newAiSession(personaSel.value);
     persist();
@@ -1473,7 +1487,7 @@ export async function aiView(root, _m, _q, ctx) {
         h('div', { class: 'ai-sidebar-title' }, h('span', { class: 'ai-spark' }, icon('sparkles', 16)), h('span', null, '对话列表')),
         h('span', { class: 'ai-sidebar-count' }, `${allSessions.length} 个`),
         h('button', { class: 'icon-btn ai-sidebar-close', type: 'button', 'aria-label': '关闭会话列表', onclick: () => toggleSidebar(false) }, icon('x', 17))),
-      h('button', { class: 'btn primary block ai-new-session', type: 'button', disabled: !!controller, onclick: startNewSession }, icon('plus', 15), '新建对话'),
+      cfg.enabled && h('button', { class: 'btn primary block ai-new-session', type: 'button', disabled: !!controller, onclick: startNewSession }, icon('plus', 15), '新建对话'),
       ...allSessions.map((session) => h('div', { class: `ai-session ${session.id === current.id ? 'on' : ''}` },
         h('button', { type: 'button', disabled: !!controller, onclick: () => {
           if (controller) return;
@@ -1489,7 +1503,7 @@ export async function aiView(root, _m, _q, ctx) {
         } }, icon('x', 14)))));
   };
   const regenerate = async (style = '') => {
-    if (controller) return;
+    if (!cfg.enabled || controller || !current.messages.some(x => x.role === 'user')) return;
     if (current.messages.at(-1)?.role === 'assistant') current.messages.pop();
     persist(); renderMessages();
     await generate(style);
@@ -1517,7 +1531,7 @@ export async function aiView(root, _m, _q, ctx) {
       rows: 6,
       confirmText: '保存并重新生成',
     });
-    if (value == null || !value.trim() || value.trim() === message.content) return;
+    if (isViewInactive(ctx) || value == null || !value.trim() || value.trim() === message.content) return;
     const following = cloneMessages(current.messages.slice(messageIndex + 1));
     const branches = message.branches.length ? cloneMessages(message.branches) : [{ content: message.content, followingMessages: following }];
     const nextBranch = branches.length;
@@ -1526,10 +1540,11 @@ export async function aiView(root, _m, _q, ctx) {
     persist(); renderAll(); await generate();
   };
   const renderMessages = () => {
+    if (isViewInactive(ctx)) return;
     const messages = current.messages.map((message, index) => messageNode(message, {
-      edit: message.role === 'user' && !controller ? () => editUserMessage(index) : null,
+      edit: cfg.enabled && message.role === 'user' && !controller ? () => editUserMessage(index) : null,
       copy: async () => { try { await navigator.clipboard?.writeText(message.content || ''); toast('已复制'); } catch (_) { toast('复制失败'); } },
-      retry: message.role === 'assistant' && index === current.messages.length - 1 && !controller ? () => regenerate() : null,
+      retry: cfg.enabled && message.role === 'assistant' && index === current.messages.length - 1 && !controller ? () => regenerate() : null,
       branchCount: message.role === 'user' ? message.branches?.length || 0 : 0,
       activeBranch: Number(message.activeBranchIndex) || 0,
       previousBranch: message.role === 'user' && !controller && Number(message.activeBranchIndex) > 0 ? () => switchBranch(index, Number(message.activeBranchIndex) - 1) : null,
@@ -1545,7 +1560,7 @@ export async function aiView(root, _m, _q, ctx) {
     conversation.scrollTop = conversation.scrollHeight;
   };
   const generate = async (style = '') => {
-    if (!cfg.enabled || controller || !current.messages.some((x) => x.role === 'user')) return;
+    if (!cfg.enabled || controller || isViewInactive(ctx) || !current.messages.some((x) => x.role === 'user')) return;
     controller = new AbortController(); send.disabled = true; stop.disabled = false;
     const assistant = { id: uid(), role: 'assistant', content: '', createdAt: Date.now(), streaming: true, branches: [], activeBranchIndex: 0 }; current.messages.push(assistant); renderAll();
     let searchContext = '';
@@ -1576,15 +1591,27 @@ export async function aiView(root, _m, _q, ctx) {
       if (!isAbort(error)) { assistant.content ||= `请求失败：${error.message}`; persist(); renderMessages(); }
       else if (!assistant.content) { current.messages.pop(); persist(); renderMessages(); }
       else { persist(); renderMessages(); }
-    } finally { controller = null; send.disabled = !cfg.enabled; stop.disabled = true; renderAll(); }
+    } finally {
+      controller = null;
+      if (!isViewInactive(ctx)) {
+        send.disabled = !cfg.enabled;
+        stop.disabled = true;
+        renderAll();
+      }
+    }
   };
   send.onclick = async () => {
-    const value = input.value.trim(); if (!value || controller) return;
+    const value = input.value.trim(); if (!cfg.enabled || !value || controller) return;
     current.messages.push({ id: uid(), role: 'user', content: value, createdAt: Date.now(), branches: [], activeBranchIndex: 0 }); if (current.title === '新对话') current.title = value.slice(0, 24);
     input.value = ''; persist(); renderAll(); await generate();
   };
   stop.onclick = () => controller?.abort();
-  input.onkeydown = (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send.click(); } };
+  input.onkeydown = (event) => {
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || event.repeat) return;
+    if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
+    event.preventDefault();
+    send.click();
+  };
   personaSel.onchange = () => { current.personaId = personaSel.value; persist(); renderSidebar(); };
   think.onchange = () => { current.deepThinkingEnabled = think.checked; persist(); };
   web.onchange = () => { current.webSearchEnabled = web.checked; persist(); };
@@ -1593,22 +1620,26 @@ export async function aiView(root, _m, _q, ctx) {
     const titleText = current.title && current.title !== '新对话' ? current.title : '智能助手';
     toolbarTitleEl.textContent = titleText;
     toolbarTitleEl.title = titleText;
+    send.hidden = !cfg.enabled || !!controller;
+    stop.hidden = !controller;
+    for (const btn of page.querySelectorAll('.ai-toolbar-controls button, .ai-mobile-new')) {
+      btn.disabled = !!controller || (!btn.classList.contains('ai-mobile-new') && !current.messages.some(x => x.role === 'user'));
+    }
     personaSel.value = getPersonas().some((item) => item.id === current.personaId) ? current.personaId : '';
     think.checked = !!current.deepThinkingEnabled; web.checked = !!current.webSearchEnabled;
     renderSidebar(); renderMessages();
   };
   page.append(sidebarBackdrop, sidebar, h('section', { class: 'ai-main' },
     h('div', { class: 'ai-toolbar' },
-      h('div', { class: 'ai-toolbar-title' },
-        h('button', { class: 'icon-btn ai-mobile-menu', type: 'button', title: '历史对话', 'aria-label': '打开历史对话列表', onclick: () => toggleSidebar() }, icon('panel-left', 18)),
-        h('span', { class: 'ai-toolbar-dot' }),
+      h('div', { class: 'ai-toolbar-title' }, goBack,
+        h('button', { class: 'icon-btn ai-mobile-menu', type: 'button', 'aria-expanded': 'false', title: '历史对话', 'aria-label': '打开历史对话列表', onclick: () => toggleSidebar() }, icon('panel-left', 18)),
+        cfg.enabled && h('span', { class: 'ai-toolbar-dot' }),
         h('div', { class: 'ai-toolbar-copy' },
           toolbarTitleEl,
           h('small', null, cfg.enabled ? '在线 · 随时为你整理思路' : '等待配置 AI 服务')),
-        h('button', { class: 'icon-btn ai-mobile-new', type: 'button', title: '新建对话', 'aria-label': '新建对话', onclick: startNewSession }, icon('plus', 18)),
-        h('a', { class: 'subpage-back ai-back-link', href: '#/advanced', title: '返回功能中心' }, icon('chevron-left', 15), h('span', null, '功能中心')),
+        cfg.enabled && h('button', { class: 'icon-btn ai-mobile-new', type: 'button', title: '新建对话', 'aria-label': '新建对话', onclick: startNewSession }, icon('plus', 18)),
       ),
-      h('div', { class: 'ai-toolbar-controls' }, personaSel,
+      cfg.enabled && h('div', { class: 'ai-toolbar-controls' }, personaSel,
       h('label', { class: 'ai-toolbar-toggle' }, think, h('span', null, '深度思考')),
       h('label', { class: 'ai-toolbar-toggle' }, web, h('span', null, '联网搜索')),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => regenerate('回答更详细，并给出分点依据。') }, '更详细'),
@@ -1637,7 +1668,26 @@ export async function aiView(root, _m, _q, ctx) {
     document.addEventListener('pointerdown', onSearchSettingsPointerDown);
   }
   renderAll();
+  // 手机软键盘有时只改变 visualViewport，dvh 并不会一起缩小。
+  const viewport = window.visualViewport;
+  const fitConversation = () => {
+    if (isViewInactive(ctx)) return;
+    const height = viewport?.scale === 1 ? viewport.height : window.innerHeight;
+    page.style.setProperty('--chat-height', height + 'px');
+    page.style.setProperty('--chat-top', (viewport?.scale === 1 ? viewport.offsetTop : 0) + 'px');
+    page.classList.toggle('short-chat', height <= 500);
+    if (sidebarOpen && window.innerWidth >= 900) toggleSidebar(false);
+  };
+  document.body.classList.add('in-chat');
+  fitConversation();
+  window.addEventListener('resize', fitConversation);
+  viewport?.addEventListener('resize', fitConversation);
+  viewport?.addEventListener('scroll', fitConversation);
   return () => {
+    document.body.classList.remove('in-chat');
+    window.removeEventListener('resize', fitConversation);
+    viewport?.removeEventListener('resize', fitConversation);
+    viewport?.removeEventListener('scroll', fitConversation);
     if (typeof document !== 'undefined') {
       document.removeEventListener('keydown', onDrawerKeyDown);
       document.removeEventListener('keydown', onSearchSettingsKeyDown, true);

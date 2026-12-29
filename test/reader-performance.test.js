@@ -38,7 +38,7 @@ function deferred() {
   const descrambleUrl = pathToFileURL(path.resolve(__dirname, '..', 'public', 'js', 'descramble.js')).href;
   const { validateDecodeDimensions } = await import(descrambleUrl);
 
-  // 不等高页、图片载入后的重排、恰好处于两页中间，都应与旧的全量扫描一致。
+  // 不等高页、图片载入后的重排：以视口中线所落的页为准。
   const slots = [{ offsetTop: 0, offsetHeight: 200 }, { offsetTop: 200, offsetHeight: 100 },
     { offsetTop: 300, offsetHeight: 910 }, { offsetTop: 1210, offsetHeight: 20 }];
   assert.strictEqual(nearestReaderSlot([], 0), undefined);
@@ -47,8 +47,7 @@ function deferred() {
     slots[0].offsetHeight = height;
     for (let i = 1; i < slots.length; i++) slots[i].offsetTop = slots[i - 1].offsetTop + slots[i - 1].offsetHeight;
     for (let center = -25; center < 1600; center += 5) {
-      const dist = (s) => Math.abs(s.offsetTop + s.offsetHeight / 2 - center);
-      const expected = slots.reduce((a, b) => dist(b) < dist(a) ? b : a);
+      const expected = slots.find(s => s.offsetTop + s.offsetHeight >= center) || slots.at(-1);
       assert.strictEqual(nearestReaderSlot(slots, center), expected);
     }
   }
@@ -197,7 +196,7 @@ function deferred() {
     state: stateForScroll, pages, scrollSlots: longChapter.map((s, idx) => ({
       dataset: { idx: String(idx) }, offsetTop: s.offsetTop, offsetHeight: s.offsetHeight,
     })),
-    nearestReaderSlot, scrollRaf: 0, requestAnimationFrame(fn) { frame = fn; return 1; },
+    nearestReaderSlot, currentTarget: () => null, scrollRaf: 0, requestAnimationFrame(fn) { frame = fn; return 1; },
     setProgress() {}, updateIndicator() {}, saveHistory() { saves++; },
     prefetchAround(idx) { prefetches.push(idx); },
   });

@@ -467,12 +467,10 @@ function lowerBoundSlot(slots, before) {
 }
 
 export function nearestReaderSlot(slots, center) {
-  const middle = (slot) => slot.offsetTop + slot.offsetHeight / 2;
-  const i = lowerBoundSlot(slots, (slot) => middle(slot) < center);
-  if (!i) return slots[0];
-  if (i === slots.length) return slots[i - 1];
-  // 与逐页扫描一致：两页中心等距时选前一页。
-  return center - middle(slots[i - 1]) <= middle(slots[i]) - center ? slots[i - 1] : slots[i];
+  // 高低混排时，距页中心最近的可能是上一张很矮的图。找实际覆盖视口
+  // 中线的那一页；接缝处没有明确的定位意图时沿用前页，仍为 O(log n)。
+  const i = lowerBoundSlot(slots, slot => slot.offsetTop + slot.offsetHeight < center);
+  return slots[Math.min(i, slots.length - 1)];
 }
 
 export function mountReader(root, photoId, query, options = {}) {
@@ -498,7 +496,7 @@ export function mountReader(root, photoId, query, options = {}) {
     speed: '',
     mode: savedMode,
     cur: 0,
-    pageOffset: .5,
+    pageOffset: null,
     zoom: 1,
     panX: 0,
     panY: 0,
@@ -541,7 +539,8 @@ export function mountReader(root, photoId, query, options = {}) {
   let historyTimer = null;
   let historyPending = false;
   let hintTimer = null;
-  let restoreTimer = null;
+  let scrollTarget = null;
+  let readingWidth = 0, readingHeight = 0;
   let toolbarTimer = null;
   let progressTimer = null;
   let tutorialTimer = null;
@@ -1047,6 +1046,9 @@ export function mountReader(root, photoId, query, options = {}) {
       syncMountedCompareUrls();
     }
     applyReaderSettings();
+    if (key === 'scrollWidth' && state.mode === 'scroll') {
+      if (!alignScrollTarget()) positionPage(state.cur, state.pageOffset);
+    }
     if (key === 'readerToolbarAutoHide') scheduleToolbarHide();
   }
 
@@ -1074,7 +1076,7 @@ export function mountReader(root, photoId, query, options = {}) {
     } else {
       const changed = state.cur !== idx;
       state.cur = idx;
-      if (scrollSlots[idx]) pages.scrollTop = scrollSlots[idx].offsetTop;
+      positionPage(idx);
       if (changed) prefetchAround(idx);
       updateIndicator();
       saveHistory();
@@ -1288,6 +1290,10 @@ export function mountReader(root, photoId, query, options = {}) {
     clearPageInteractions();
     pages.removeEventListener('click', pagesClickHandler);
     pages.removeEventListener('scroll', pagesScrollHandler);
+    pages.removeEventListener('wheel', releaseScrollTarget);
+    pages.removeEventListener('touchmove', releaseScrollTarget);
+    readingObserver?.disconnect();
+    window.removeEventListener('resize', resizeReadingArea);
     window.removeEventListener('keydown', keyHandler);
     window.removeEventListener('pagehide', pageHideHandler);
     document.removeEventListener('visibilitychange', visibilityHandler);
@@ -1312,8 +1318,7 @@ export function mountReader(root, photoId, query, options = {}) {
     if (compareHoldTimer) clearTimeout(compareHoldTimer);
     compareHoldTimer = null;
     dismissTutorial();
-    if (restoreTimer) clearTimeout(restoreTimer);
-    restoreTimer = null;
+    releaseScrollTarget();
     hint.classList.remove('show');
     decodeQueue.clear();
     warmedTranslationPages.clear();
@@ -2380,6 +2385,7 @@ export function mountReader(root, photoId, query, options = {}) {
 
   function captureScrollAnchor() {
     if (state.mode !== 'scroll' || !pages.isConnected) return null;
+    const target = currentTarget();
     const pageRect = pages.getBoundingClientRect();
     // 以实际进入视口的第一张图作为锚点，而不是依赖 scroll handler
     // 异步更新的 state.cur；这样邻页加载时也能稳定保持用户当前视线。
@@ -2387,11 +2393,15 @@ export function mountReader(root, photoId, query, options = {}) {
     const anchor = scrollSlots[i];
     if (!anchor) return null;
     const top = anchor.getBoundingClientRect().top;
-    return top < pageRect.bottom ? { anchor, top } : null;
+    return top < pageRect.bottom ? { anchor, top, target, scrollTop: pages.scrollTop } : null;
   }
 
   function restoreScrollAnchor(snapshot) {
     if (!snapshot || state.mode !== 'scroll' || !snapshot.anchor.isConnected) return;
+    // 旧图片的 onload 不能覆盖更新的跳转或读者已经产生的位移。
+    if (snapshot.target !== scrollTarget) return;
+    if (scrollTarget && alignScrollTarget()) return;
+    if (Math.abs(pages.scrollTop - snapshot.scrollTop) > 1) return;
     const nextTop = snapshot.anchor.getBoundingClientRect().top;
     const delta = nextTop - snapshot.top;
     if (Math.abs(delta) > 0.5) pages.scrollTop += delta;
@@ -2853,8 +2863,7 @@ export function mountReader(root, photoId, query, options = {}) {
   function renderPage() {
     if (state.destroyed) return;
     disconnectScrollObserver();
-    if (restoreTimer) clearTimeout(restoreTimer);
-    restoreTimer = null;
+    releaseScrollTarget();
     if (scrollRaf) cancelAnimationFrame(scrollRaf);
     scrollRaf = 0;
     clearPageInteractions();
@@ -3029,7 +3038,10 @@ export function mountReader(root, photoId, query, options = {}) {
   async function showPage(idx) {
     if (state.destroyed || !isPagedMode() || idx < 0 || idx >= state.images.length || !pageSlot) return;
     const targetSlot = pageSlot;
-    if (idx !== state.cur) resetZoom(false);
+    if (idx !== state.cur) {
+      state.pageOffset = null;
+      resetZoom(false);
+    }
     state.cur = idx;
     targetSlot.dataset.idx = String(idx);
     targetSlot.dataset.mounted = '0';
@@ -3088,6 +3100,7 @@ export function mountReader(root, photoId, query, options = {}) {
   }
 
   function scrollScreen(direction) {
+    releaseScrollTarget();
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     pages.scrollBy({ top: direction * pages.clientHeight * .86, behavior: reduce ? 'auto' : 'smooth' });
     markReaderActivity();
@@ -3108,26 +3121,38 @@ export function mountReader(root, photoId, query, options = {}) {
     scrollRaf = requestAnimationFrame(() => {
       scrollRaf = 0;
       if (state.destroyed || state.mode !== 'scroll') return;
-      const { scrollTop, scrollHeight, clientHeight } = pages;
-      const max = scrollHeight - clientHeight;
-      const center = scrollTop + clientHeight / 2;
-      const bestSlot = nearestReaderSlot(scrollSlots, center);
-      if (!bestSlot) return;
-      const best = Number(bestSlot.dataset.idx);
-      const height = bestSlot.offsetHeight;
-      if (height) {
-        state.pageOffset = Math.max(0, Math.min(1, (center - bestSlot.offsetTop) / height));
-      }
-      setProgress(max > 0 ? scrollTop / max * 100 : 0);
-      if (best !== state.cur) {
-        state.cur = best;
-        updateIndicator();
-        prefetchAround(best);
-      }
+      updateScrollPosition();
       saveHistory();
     });
   };
+  function updateScrollPosition() {
+    const { scrollTop, scrollHeight, clientHeight } = pages;
+    const max = scrollHeight - clientHeight;
+    const center = scrollTop + clientHeight / 2;
+    const target = currentTarget();
+    const bestSlot = target ? scrollSlots[target.index]
+      : scrollTop <= 0 ? scrollSlots[0]
+      : scrollTop >= max - 1 ? scrollSlots[scrollSlots.length - 1]
+      : nearestReaderSlot(scrollSlots, center);
+    if (!bestSlot) return;
+    const best = Number(bestSlot.dataset.idx);
+    const height = bestSlot.offsetHeight;
+    if (height) {
+      state.pageOffset = target?.offset ?? Math.max(0, Math.min(1, (center - bestSlot.offsetTop) / height));
+    }
+    setProgress(max > 0 ? scrollTop / max * 100 : 0);
+    if (best !== state.cur) {
+      state.cur = best;
+      updateIndicator();
+      prefetchAround(best);
+    }
+  }
   pages.addEventListener('scroll', pagesScrollHandler, { passive: true });
+  pages.addEventListener('wheel', releaseScrollTarget, { passive: true });
+  pages.addEventListener('touchmove', releaseScrollTarget, { passive: true });
+  const readingObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(resizeReadingArea) : null;
+  if (readingObserver) readingObserver.observe(pages);
+  else window.addEventListener('resize', resizeReadingArea);
 
   const keyHandler = (e) => {
     if (typeof document !== 'undefined' && document.documentElement?.dataset?.appLocked === '1') return;
@@ -3187,7 +3212,10 @@ export function mountReader(root, photoId, query, options = {}) {
         e.preventDefault(); scrollScreen(e.key === 'PageUp' ? -1 : 1);
       } else if (e.key === 'Home' || e.key === 'End') {
         e.preventDefault();
-        pages.scrollTop = e.key === 'Home' ? 0 : pages.scrollHeight;
+        const end = e.key === 'End';
+        positionPage(end ? scrollSlots.length - 1 : 0, null, end ? 'bottom' : 'top');
+        updateScrollPosition();
+        saveHistory();
         markReaderActivity();
       }
     }
@@ -3207,6 +3235,12 @@ export function mountReader(root, photoId, query, options = {}) {
   function flushHistory() {
     if (historyTimer) clearTimeout(historyTimer);
     historyTimer = null;
+    if (scrollRaf && state.mode === 'scroll' && pages.isConnected) {
+      cancelAnimationFrame(scrollRaf);
+      scrollRaf = 0;
+      updateScrollPosition();
+      historyPending = true;
+    }
     if (!historyPending) return;
     historyPending = false;
     try {
@@ -3258,12 +3292,13 @@ export function mountReader(root, photoId, query, options = {}) {
       const page = requestedPage === 'last'
         ? state.images.length - 1
         : Math.max(0, Math.min(state.images.length - 1, Number.parseInt(requestedPage, 10) || 0));
-      return { page, pageOffset: 0, explicit: true };
+      return { page, pageOffset: null, explicit: true, edge: requestedPage === 'last' ? 'last' : '' };
     }
     const valid = (rec) => {
       const page = Number(rec?.page);
       if (!Number.isSafeInteger(page) || page < 0 || page >= state.images.length) return null;
-      return { page, pageOffset: Math.max(0, Math.min(1, Number(rec.pageOffset) || 0)) };
+      const offset = rec.pageOffset;
+      return { page, pageOffset: Number.isFinite(offset) ? Math.max(0, Math.min(1, offset)) : null };
     };
     try {
       const all = JSON.parse(localStorage.getItem('jmw_reader_progress') || '{}') || {};
@@ -3280,32 +3315,68 @@ export function mountReader(root, photoId, query, options = {}) {
     // 仅首次渲染恢复上次阅读位置；显式 page 参数优先于本地记录。
     const saved = firstRender ? findSavedRec() : null;
     firstRender = false;
+    if (saved) {
+      state.cur = saved.page;
+      state.pageOffset = saved.pageOffset;
+    }
     if (isPagedMode()) {
-      if (saved) state.cur = saved.page;
       renderPage();
       if (saved) showHint(`${saved.explicit ? '已跳转' : '已恢复'}到第 ${saved.page + 1} 页`);
     } else {
-      if (saved) state.cur = saved.page;
       renderScroll();
-      const restoreIdx = saved ? saved.page : state.cur;
-      if (restoreIdx > 0 || (saved && saved.pageOffset)) scheduleScrollRestore(restoreIdx, saved?.pageOffset);
+      positionPage(state.cur, state.pageOffset, saved?.edge);
       if (saved) showHint(saved.explicit ? `已跳转到第 ${saved.page + 1} 页` : '已恢复上次阅读位置');
     }
     applyReaderSettings();
     maybeShowReaderTutorial();
   }
 
-  function scheduleScrollRestore(idx, offset = .5) {
-    if (restoreTimer) clearTimeout(restoreTimer);
-    restoreTimer = setTimeout(() => {
-      restoreTimer = null;
-      if (state.destroyed || state.mode !== 'scroll') return;
-      const slot = scrollSlots[idx];
-      if (!slot) return;
-      const parsedOffset = Number(offset);
-      const safeOffset = Math.max(0, Math.min(1, Number.isFinite(parsedOffset) ? parsedOffset : .5));
-      pages.scrollTop = Math.max(0, slot.offsetTop + slot.offsetHeight * safeOffset - pages.clientHeight / 2);
-    }, 80);
+  // 定位意图属于一次显式跳转，而不是一个稍后执行的滚动任务。页内 0/1 是
+  // 合法的精确位置；只有页码时短页居中、长页从头看，上一章长末页对齐页尾。
+  function positionPage(index, offset = null, edge = '') {
+    if (state.destroyed || state.mode !== 'scroll' || !scrollSlots[index]) return;
+    scrollTarget = { index, offset, edge };
+    alignScrollTarget();
+  }
+
+  function alignScrollTarget() {
+    if (!scrollTarget || state.destroyed || state.mode !== 'scroll') return false;
+    const { index, offset, edge } = scrollTarget;
+    const slot = scrollSlots[index];
+    if (!slot || !pages.clientHeight) return false;
+    const half = pages.clientHeight / 2;
+    const height = slot.offsetHeight;
+    const top = slot.offsetTop;
+    let y = top + height * (offset ?? .5) - half;
+    if (edge === 'bottom') y = pages.scrollHeight;
+    else if (edge === 'top') y = 0;
+    else if (offset == null && height > 2 * half) y = edge === 'last' ? top + height - 2 * half : top;
+    pages.scrollTop = Math.max(0, y);
+    scrollTarget.top = pages.scrollTop;
+    state.pageOffset = offset ?? Math.max(0, Math.min(1, (pages.scrollTop + half - top) / (height || 1)));
+    const max = pages.scrollHeight - pages.clientHeight;
+    setProgress(max > 0 ? pages.scrollTop / max * 100 : 0);
+    return true;
+  }
+
+  function releaseScrollTarget() {
+    scrollTarget = null;
+  }
+
+  function currentTarget() {
+    // 滚动条拖动、辅助工具或系统原生滚动也必须能接管，无需等待触摸事件。
+    if (scrollTarget && Math.abs(pages.scrollTop - scrollTarget.top) > 1) releaseScrollTarget();
+    return scrollTarget;
+  }
+
+  function resizeReadingArea() {
+    const width = pages.clientWidth, height = pages.clientHeight;
+    if (!width || !height || (width === readingWidth && height === readingHeight)) return;
+    const wasVisible = readingWidth && readingHeight;
+    readingWidth = width;
+    readingHeight = height;
+    if (!wasVisible || state.mode !== 'scroll' || !scrollSlots.length || state.destroyed) return;
+    if (!alignScrollTarget()) positionPage(state.cur, state.pageOffset);
   }
 
   init();

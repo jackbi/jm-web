@@ -382,15 +382,19 @@ function guestLinks(error) {
 }
 
 function renderLogin(page, ctx, reload) {
-  const username = h('input', { class: 'input', placeholder: '用户名', autocomplete: 'username' });
-  const password = h('input', { class: 'input', placeholder: '密码', type: 'password', autocomplete: 'current-password' });
+  const username = h('input', { id: 'jm-login-name', class: 'input', name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' });
+  const password = h('input', { id: 'jm-login-password', class: 'input', type: 'password', autocomplete: 'current-password' });
   const submit = h('button', { class: 'btn primary block', type: 'submit' }, '登 录');
 
   const form = h('form', {
-    class: 'card login-panel', style: 'max-width:380px;margin:8vh auto 0;padding:26px',
+    class: 'card login-panel', 'aria-labelledby': 'login-title',
     onsubmit: async (e) => {
       e.preventDefault();
-      if (!username.value.trim() || !password.value) return toast('请输入用户名和密码');
+      if (submit.disabled) return;
+      if (!username.value.trim() || !password.value) {
+        (!username.value.trim() ? username : password).focus();
+        return toast('请输入用户名和密码');
+      }
       submit.disabled = true;
       submit.textContent = '登录中…';
       try {
@@ -408,22 +412,15 @@ function renderLogin(page, ctx, reload) {
       }
     },
   },
-    h('h2', { style: 'text-align:center;margin:4px 0 20px' }, '登录 JM 账号'),
-    h('div', { class: 'field' }, h('label', null, '用户名'), username),
-    h('div', { class: 'field' }, h('label', null, '密码'), password),
+    h('h1', { id: 'login-title' }, '登录 JM 账号'),
+    h('div', { class: 'field' }, h('label', { for: username.id }, '用户名'), username),
+    h('div', { class: 'field' }, h('label', { for: password.id }, '密码'), password),
     submit,
     h('p', { style: 'font-size:12px;color:var(--text-2);text-align:center;margin-top:14px' },
       '使用 JM 官网账号登录，登录后可使用收藏、评论、签到等功能'),
   );
 
-  page.replaceChildren(
-    h('div', { class: 'empty login-intro', style: 'padding-top:8vh' },
-      h('div', { class: 'big' }, icon('lock', 40)),
-      h('h1', null, '你的阅读空间'),
-      h('p', null, '登录后可同步收藏与阅读记录'),
-    ),
-    form, guestLinks(),
-  );
+  page.replaceChildren(form, guestLinks());
 }
 
 function renderProfile(page, me, ctx, reload, beforeReplace) {

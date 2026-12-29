@@ -1580,15 +1580,13 @@ body.reading #main { padding: 0; }
 /* ---------- 个人中心 / 签到 / 设置 ---------- */
 .user-page, .settings-page { max-width: var(--content-narrow); }
 .menu-list.guest-feedback-entry { max-width: 380px; margin: 14px auto 0; }
-.login-intro { padding-bottom: 8px !important; }
-.login-intro .big { margin-bottom: 14px; color: var(--primary); }
-.login-intro h1 { margin: 0; color: var(--text); font-size: 25px; letter-spacing: -.04em; }
-.login-intro p { margin: 6px 0 0; color: var(--text-2); font-size: 13px; }
 .login-panel {
-  max-width: 430px !important; margin: 28px auto 0 !important;
-  padding: 26px !important; box-shadow: var(--shadow-lg);
+  max-width: 420px; margin: 14px auto 0; padding: 26px;
+  border: 1px solid var(--line); box-shadow: none;
 }
-.login-panel h2 { margin-top: 0 !important; font-size: 21px; letter-spacing: -.035em; }
+.login-panel h1 { margin: 0 0 22px; font-size: 22px; letter-spacing: -.025em; }
+.login-panel label { cursor: text; }
+.login-panel .field .input { min-height: 46px; }
 .login-panel .field { margin-bottom: 17px; }
 .login-panel .btn { min-height: 46px; }
 
@@ -1829,13 +1827,15 @@ body.reading #main { padding: 0; }
 
 /* ---------- AI 助手工作区 ---------- */
 .ai-page {
-  height: calc(100dvh - var(--topbar-total-h) - 24px);
-  min-height: 540px;
-  display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px;
+  height: calc(100dvh - var(--topbar-total-h)); min-height: 0;
+  padding-block: 14px max(14px, var(--safe-bottom));
+  display: grid; grid-template-columns: minmax(196px, 22%) minmax(0, 1fr); gap: 16px;
+  grid-template-rows: minmax(0, 1fr);
+
 }
 .ai-sidebar-backdrop, .ai-mobile-menu, .ai-mobile-new, .ai-sidebar-close { display: none; }
 .ai-sidebar, .ai-main {
-  min-height: 0;
+  min-height: 0; min-width: 0;
   border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
   border-radius: 22px; background: var(--card);
   box-shadow: 0 12px 38px color-mix(in srgb, var(--text) 6%, transparent);
@@ -1861,23 +1861,19 @@ body.reading #main { padding: 0; }
 .ai-session-delete:hover { color: var(--danger) !important; background: color-mix(in srgb, var(--danger) 10%, transparent) !important; }
 
 .ai-main {
-  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--card) 95%, var(--primary)), var(--card));
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden;
+  background: var(--card);
 }
 .ai-toolbar {
   display: flex; align-items: center; gap: 14px; padding: 12px 16px;
   border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--card) 92%, transparent);
 }
-.ai-toolbar-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.ai-back-link {
-  width: auto; min-height: 34px; margin-bottom: 0; padding: 4px 10px 4px 7px;
-  flex: none; white-space: nowrap;
-  border-color: var(--line); background: var(--card-2); color: var(--text-2);
-}
-@media (min-width: 761px) {
-  .ai-back-link { order: -1; }
-}
-.ai-toolbar-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ai-toolbar .ai-back-link { flex: none; width: 44px; height: 44px; }
+.ai-composer-actions [hidden] { display: none; }
+.ai-composer-inner:focus-within { border-color: var(--action); }
+.ai-composer .ai-input { width: 100%; min-width: 0; }
+.ai-toolbar-title { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 1 250px; }
 .ai-toolbar-copy { flex: 1; min-width: 0; }
 .ai-toolbar-title strong, .ai-toolbar-title small { display: block; overflow: hidden; text-overflow: ellipsis; }
 .ai-toolbar-title strong { font-size: 14px; letter-spacing: -.01em; white-space: nowrap; }
@@ -1910,8 +1906,7 @@ body.reading #main { padding: 0; }
 
 .ai-conversation {
   overflow: auto; padding: 28px clamp(18px, 5vw, 64px); scrollbar-gutter: stable;
-  background-image: radial-gradient(color-mix(in srgb, var(--primary) 7%, transparent) 1px, transparent 1px);
-  background-size: 22px 22px;
+  min-width: 0; min-height: 0; overscroll-behavior: contain;
 }
 .ai-empty-state { min-height: 100%; display: grid; align-content: center; justify-items: center; padding: 34px 18px; text-align: center; }
 .ai-empty-kicker { color: var(--primary); font-size: 10px; font-weight: 780; letter-spacing: .14em; }
@@ -1980,6 +1975,27 @@ body.reading #main { padding: 0; }
 .ai-composer-actions { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .ai-composer-hint { flex: 1; color: var(--text-2); font-size: 11px; }
 
+.ai-page.short-chat .ai-toolbar { flex-direction: row; align-items: center; padding: 3px 6px; gap: 6px; }
+.ai-page.short-chat .ai-toolbar-title { gap: 0; flex: 0 1 auto; }
+.ai-page.short-chat .ai-toolbar-title .ai-toolbar-copy,
+.ai-page.short-chat .ai-toolbar-dot, .ai-page.short-chat .ai-input-label,
+.ai-page.short-chat .ai-composer-hint { display: none; }
+.ai-page.short-chat .ai-toolbar-controls { flex: 1; overflow-x: auto; flex-wrap: nowrap; }
+.ai-page.short-chat .ai-toolbar-controls > * { flex: none; }
+.ai-page.short-chat .ai-conversation { padding: 10px 14px; }
+.ai-page.short-chat .ai-empty-state { padding: 0; }
+.ai-page.short-chat .ai-composer { padding: 4px 8px; }
+.ai-page.short-chat .ai-composer-inner {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 3px 6px;
+}
+.ai-page.short-chat .ai-composer-actions { margin: 0; }
+.ai-page.short-chat .ai-input { height: 44px; min-height: 0; padding: 8px; }
+.ai-page.short-chat .ai-search-settings-grid {
+  position: fixed; inset: auto max(12px, var(--safe-right)) calc(var(--safe-bottom) + 8px) auto;
+  max-height: calc(var(--chat-height, 100dvh) - var(--safe-bottom) - var(--safe-top) - 64px);
+  overflow: auto; width: min(520px, 90vw);
+}
+
 .privacy-mode.window-blurred body::after {
   content: '阅读空间'; position: fixed; inset: 0; z-index: 12000;
   display: grid; place-items: center; color: #d9dce4; background: #14161d; font-size: 22px;
@@ -1995,7 +2011,7 @@ body.reading #main { padding: 0; }
 @media (max-width: 899px) {
   .hscroll .comic-card { width: 126px; flex-basis: 126px; }
   .continue-strip .continue-card { width: min(238px, 78vw); flex-basis: min(238px, 78vw); }
-  .login-panel { margin-top: 22px !important; padding: 24px 20px !important; }
+  .login-panel { padding: 22px 18px; }
   .profile-head { padding: 22px 18px; }
   .menu-list a, .menu-list button { padding-inline: 14px; }
 }
@@ -2007,12 +2023,17 @@ body.reading #main { padding: 0; }
 @media (max-width: 760px) {
   .persona-form-grid { grid-template-columns: 1fr; }
   .persona-form-grid .persona-field-wide { grid-column: auto; }
-  .ai-page {
-    position: relative;
-    height: calc(100dvh - var(--topbar-total-h) - var(--tabbar-offset) - 16px);
-    min-height: 440px;
-    grid-template-columns: 1fr;
+}
+body.in-chat #main { padding-bottom: 0; }
+@media (max-width: 899px) {
+  body.in-chat #topbar, body.in-chat #tabbar { display: none; }
+  body.in-chat #main { padding: 0; }
+  .page.ai-page {
+    position: fixed; inset: var(--chat-top, 0px) 0 auto; z-index: 95;
+    height: var(--chat-height, 100dvh); grid-template-columns: minmax(0, 1fr);
+    padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); background: var(--card);
   }
+  .ai-main { border: 0; border-radius: 0; box-shadow: none; }
   .ai-mobile-menu, .ai-mobile-new, .ai-sidebar-close { display: inline-flex; }
   .ai-sidebar-backdrop {
     display: block; position: fixed; inset: 0; z-index: 130;
@@ -2035,8 +2056,10 @@ body.reading #main { padding: 0; }
     transform: translate3d(0, 0, 0); visibility: visible; pointer-events: auto; transition-delay: 0s;
   }
   .ai-toolbar { align-items: stretch; flex-direction: column; gap: 9px; padding: 10px 12px; }
-  .ai-toolbar-head { width: 100%; }
-  .ai-toolbar-title { flex: 1; min-width: 0; }
+  .ai-toolbar-title { flex: none; gap: 4px; }
+  .ai-toolbar-title .icon-btn, .ai-sidebar-close { width: 44px; height: 44px; }
+  .ai-toolbar-title .ai-toolbar-copy { padding-inline: 5px; }
+  .ai-toolbar-controls { flex: none; }
   .ai-toolbar-controls { width: 100%; justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .ai-toolbar-controls::-webkit-scrollbar { display: none; }
   .ai-toolbar-controls > * { flex: none; }
@@ -2049,9 +2072,18 @@ body.reading #main { padding: 0; }
   .ai-searxng-fields .field:first-child { grid-column: 1 / -1; }
   .ai-conversation { padding: 18px 13px; }
   .ai-message { max-width: 96%; margin-bottom: 18px; }
-  .ai-composer { padding: 10px 10px 12px; }
-  .ai-composer-hint { display: none; }
-  .ai-input-label span:last-child { font-size: 10px; }
+  .ai-composer { padding: 8px 12px; }
+  .ai-composer-inner {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end;
+    padding: 6px 6px 6px 12px; box-shadow: none; border-color: var(--line-strong);
+  }
+  .ai-composer-actions { margin: 0; }
+  .ai-composer-actions .btn { min-height: 44px; }
+  .ai-input-label, .ai-composer-hint { display: none; }
+  .ai-input { min-height: 44px; line-height: 1.4; }
+  .ai-toolbar-controls button:disabled { display: none; }
+  .ai-toolbar-toggle { min-height: 44px; }
+  .ai-search-settings > summary { display: flex; align-items: center; min-height: 44px; }
   .clipboard-notice { left: 10px; right: 10px; bottom: calc(var(--tabbar-offset) + 12px); }
 }
 
@@ -2109,19 +2141,15 @@ body.reading #main { padding: 0; }
   .swiper .slide h2 { font-size: 17px; -webkit-line-clamp: 1; }
   .swiper .slide-content { top: 12px; bottom: 44px; }
   .swiper-controls { bottom: 8px; }
-  .ai-page {
-    min-height: 0;
-    height: calc(100dvh - var(--topbar-total-h) - var(--tabbar-offset) - 10px);
+  .login-panel { margin: 0 auto; padding: 12px 16px; }
+  @media (min-width: 500px) {
+    .login-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; max-width: 560px; }
+    .login-panel > :not(.field) { grid-column: 1 / -1; }
+    .login-panel .field { min-width: 0; }
   }
-  .ai-toolbar { padding: 7px 10px; gap: 6px; }
-  .ai-conversation { padding: 12px; }
-  .ai-composer { padding: 6px 10px; }
-  .ai-composer-inner { padding: 7px 10px; }
-  .ai-input { min-height: 36px; padding: 4px 2px; }
-  .ai-search-settings-grid {
-    bottom: calc(var(--tabbar-offset) + 10px);
-    max-height: calc(100dvh - var(--topbar-total-h) - var(--tabbar-offset) - 24px);
-  }
+  .login-panel h1 { font-size: 18px; margin: 0 0 8px; }
+  .login-panel .field { margin-bottom: 8px; }
+  .login-panel .field label { margin: 0; }
   .jmw-modal { max-height: none; padding: 16px; }
 }
 
