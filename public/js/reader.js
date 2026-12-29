@@ -10,7 +10,7 @@ import { createReaderSettings } from './reader-settings.js';
 import { backWithinApp, favoritesReturnTarget, returnToFavorites, replaceRouteHash, takeReaderStart } from './navigation.js';
 import {
   getOfflineAlbum, getOfflineChapter, getOfflineImage, deleteOfflineImage,
-  listOfflineChapters, listOfflineImages,
+  listOfflineChapters, listOfflineImages, offlineChapterReady,
 } from './offline.js';
 
 const MIB = 1024 * 1024;
@@ -1433,7 +1433,7 @@ export function mountReader(root, photoId, query, options = {}) {
             state.dims.set(i, { width: w, height: hVal });
           }
         });
-        state.chapters = chapters.filter((item) => item.complete === true).map((item, index) => ({
+        state.chapters = chapters.filter(offlineChapterReady).map((item, index) => ({
           id: String(item.photoId), name: String(item.name || ''), sort: Number(item.sort) || index,
         })).sort((a, b) => a.sort - b.sort);
         state.curChapterIdx = state.chapters.findIndex((item) => item.id === state.photoId);

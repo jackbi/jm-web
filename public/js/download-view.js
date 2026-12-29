@@ -4,14 +4,16 @@ import { downloads } from './downloads.js';
 import {
   listOfflineAlbums,
   listOfflineChapters,
+  offlineChapterReady,
   getOfflineStorageEstimate,
   requestPersistentStorage,
   checkOfflineIntegrity,
   ensureOfflineStyles,
 } from './offline.js';
 import { exportAlbumZip, exportAlbumPdf, exportChapterZip, exportChapterPdf } from './export.js';
-import { setting } from './store.js';
-import { toast, confirmDialog, subpageBackLink } from './ui.js';
+import { setting, getLocalHistory, readingPosition } from './store.js';
+import { icon } from './icons.js';
+import { toast, confirmDialog, libraryHeader } from './ui.js';
 
 function element(tag, attrs, ...children) {
   const node = document.createElement(tag);
@@ -40,16 +42,18 @@ function emptyState(title, description = '') {
     description ? element('span', { text: description }) : null);
 }
 
-async function confirmLargePdf(chapters, selectedIds = null) {
-  const wanted = selectedIds && selectedIds.length ? new Set(selectedIds.map(String)) : null;
-  const selected = chapters.filter((chapter) => chapter.complete
-    && (!wanted || wanted.has(String(chapter.photoId))));
-  const pages = selected.reduce((sum, chapter) => sum + Number(chapter.imageCount || 0), 0);
-  const size = selected.reduce((sum, chapter) => sum + Number(chapter.totalBytes || 0), 0);
+function disclosure(className, title, ...children) {
+  return element('details', { class: 'disclosure ' + className },
+    element('summary', {}, title, icon('chevron-down', 16)), ...children);
+}
+
+async function confirmLargeExport(format, chapters, trigger) {
+  const pages = chapters.reduce((sum, chapter) => sum + Number(chapter.imageCount || 0), 0);
+  const size = chapters.reduce((sum, chapter) => sum + Number(chapter.totalBytes || 0), 0);
   if (pages < 200 && size < 256 * 1024 * 1024) return true;
   return confirmDialog({
-    title: '导出较大 PDF',
-    message: `将一次载入 ${selected.length} 章、约 ${pages} 页（${bytes(size)}）到打印窗口，可能占用较多内存。是否继续？`,
+    title: '导出较大 ' + format, trigger,
+    message: `将一次载入 ${chapters.length} 章、约 ${pages} 页（${bytes(size)}）${format === 'PDF' ? '到打印窗口' : ''}，可能占用较多内存。是否继续？`,
     confirmText: '继续导出',
   });
 }
@@ -68,9 +72,10 @@ const MAX_BATCH_SELECTION = 50;
 function actionButton(label, fn, kind = '') {
   const button = element('button', { type: 'button', class: `download-action ${kind}`.trim() }, label);
   button.addEventListener('click', async () => {
-    button.disabled = true;
-    try { await fn(); } catch (error) { toast(error.message || '操作失败'); }
-    finally { if (button.isConnected) button.disabled = false; }
+    if (button.hasAttribute('aria-busy')) return;
+    button.setAttribute('aria-busy', 'true');
+    try { await fn(button); } catch (error) { toast(error.message || '操作失败'); }
+    finally { button.removeAttribute('aria-busy'); }
   });
   return button;
 }
@@ -96,6 +101,9 @@ export function mountDownloadCenter(root, options = {}) {
   const taskNodes = new Map();
   let libraryState = new Map();
   const selectedTaskIds = new Set();
+  let checking = false;
+  let libraryRevision = 0;
+  const suspect = new Set();
   const taskArea = element('section', { class: 'download-section' });
   const libraryArea = element('section', { class: 'download-section' });
   const integrityArea = element('section', { class: 'download-section', 'aria-live': 'polite' });
@@ -131,46 +139,51 @@ export function mountDownloadCenter(root, options = {}) {
   element('label', { class: 'download-select-all' }, selectAll, selectAllText),
   batchSummary,
   element('div', { class: 'download-batch-actions' }, ...batchButtons));
-  const taskEmpty = emptyState('还没有下载任务', '可从漫画详情页选择章节或整本下载。');
+  const taskSummary = element('span');
+  const taskPanel = disclosure('download-queue', taskSummary, taskArea);
+  taskPanel.hidden = true;
+  // 进度跳动时只更新对应任务；不能重建列表或重置用户折叠选择。
+  const groups = ['下载中', '需要处理', '已完成'].map((title, index) => {
+    const label = element('span');
+    const list = element('div');
+    const group = disclosure('download-group', label, list);
+    group.open = index !== 2;
+    return { title, label, list, group };
+  });
   taskArea.append(
     element('div', { class: 'download-section-heading' }, taskHeading, batchToggle),
-    batchToolbar,
-    batchAnnouncement,
-    taskEmpty,
+    batchToolbar, batchAnnouncement, ...groups.map(item => item.group),
   );
+  const usage = element('span', { text: '存储与检查' });
   const storageText = element('span', { class: 'download-storage', text: '正在统计空间…' });
   const shellStatus = element('p', { role: 'status' });
   let worker;
   try { worker = globalThis.navigator?.serviceWorker; } catch (_) { /* 受限窗口可能拒绝访问 */ }
   function showShellStatus() {
     if (destroyed) return;
+    usage.textContent = usage.textContent.replace(' · 离线启动未就绪', '') + (worker?.controller ? '' : ' · 离线启动未就绪');
     shellStatus.textContent = worker?.controller
       ? '下载后的正文保存在当前浏览器，可断网阅读。'
       : '当前页面尚未启用离线启动。首次准备需联网；若一直未就绪，请检查浏览器的网站存储权限。';
   }
   showShellStatus();
   worker?.addEventListener('controllerchange', showShellStatus);
-  const container = element('div', { class: 'download-center' },
-    element('header', { class: 'download-center-head' },
-      element('div', { class: 'download-head-copy' },
-        subpageBackLink('#/user', '个人中心'),
-        element('span', { class: 'download-kicker', text: '本地资料库' }),
-        element('h1', { text: '下载与离线' }),
-        shellStatus,
-      ),
-      element('div', { class: 'download-head-meta' },
-        storageText,
-        actionButton('申请持久存储', async () => {
-          const accepted = await requestPersistentStorage();
-          toast(accepted ? '浏览器已允许持久保存' : '未授予持久保存；空间紧张时缓存可能被系统清理', 3200);
-          refreshStorage();
-        }),
-      ),
-    ),
-    integrityArea,
-    taskArea,
-    libraryArea,
-  );
+  const container = element('div', { class: 'page download-center' });
+  libraryHeader(container, options, 'downloads');
+  const check = actionButton('完整检查', () => checkLibrary('full'));
+  const storage = disclosure('download-space', usage,
+    shellStatus,
+    element('div', { class: 'download-head-meta' }, storageText,
+      actionButton('申请持久存储', async () => {
+        const accepted = await requestPersistentStorage();
+        if (destroyed) return;
+        toast(accepted ? '浏览器已允许持久保存' : '未授予持久保存；空间紧张时缓存可能被系统清理', 3200);
+        refreshStorage();
+      }),
+      check,
+    ));
+  libraryArea.replaceChildren(element('p', { role: 'status', text: '正在读取本机书架…' }));
+  container.append(storage, integrityArea, taskPanel, libraryArea);
   root.append(container);
 
   function selectedTasks(predicate = () => true) {
@@ -233,6 +246,7 @@ export function mountDownloadCenter(root, options = {}) {
     if (!batchMode) selectedTaskIds.clear();
     taskArea.classList.toggle('batch-selecting', batchMode);
     batchToolbar.hidden = !batchMode;
+    if (batchMode) for (const { group } of groups) group.open = true;
     batchToggle.textContent = batchMode ? '完成' : '批量管理';
     batchToggle.setAttribute('aria-expanded', String(batchMode));
     updateBatchUi();
@@ -269,6 +283,7 @@ export function mountDownloadCenter(root, options = {}) {
       if (!ok) return;
     }
 
+    if (destroyed || batchBusy) return;
     batchBusy = true;
     updateBatchUi();
     announceBatch(`正在${label} ${targets.length} 个任务`);
@@ -279,8 +294,10 @@ export function mountDownloadCenter(root, options = {}) {
       // 有意串行复用单任务方法。每项都会重新读取状态并走原有跨标签停写和
       // IndexedDB 锁；若同一本漫画存在多个任务，也不会让多个删除/恢复相互争用。
       for (const snapshot of targets) {
+        if (destroyed) return;
         try {
           const current = await downloads.get(snapshot.id);
+          if (destroyed) return;
           if (!current || !predicate(current)) {
             skipped++;
             continue;
@@ -294,10 +311,11 @@ export function mountDownloadCenter(root, options = {}) {
       }
     } finally {
       batchBusy = false;
-      const currentTasks = await downloads.list().catch(() => null);
+      const currentTasks = !destroyed && await downloads.list().catch(() => null);
       if (currentTasks) renderTasks(currentTasks);
-      else updateBatchUi();
+      else if (!destroyed) updateBatchUi();
     }
+    if (destroyed) return;
     const details = [`已${pastLabel} ${completed} 个任务`];
     if (skipped) details.push(`${skipped} 个状态已变化`);
     if (failures.length) details.push(`${failures.length} 个失败`);
@@ -339,13 +357,23 @@ export function mountDownloadCenter(root, options = {}) {
     confirmMessage: (count) => `确定删除选中的 ${count} 个下载任务吗？已下载的离线正文将保留。`,
   }));
 
-  async function runAutomaticIntegrityCheck() {
-    const mode = ['partial', 'full'].includes(setting.cacheIntegrityCheckMode) ? setting.cacheIntegrityCheckMode : 'off';
-    if (mode === 'off') return;
+  async function checkLibrary(mode) {
+    if (checking || !['partial', 'full'].includes(mode)) return;
+    checking = true;
+    check.disabled = true;
+    const revision = libraryRevision;
     integrityArea.replaceChildren(element('div', { class: 'download-integrity checking', text: `${mode === 'full' ? '完全' : '部分'}检查缓存中…` }));
     try {
       const result = await checkOfflineIntegrity({ mode });
       if (destroyed) return;
+      if (revision !== libraryRevision) {
+        integrityArea.replaceChildren(element('div', { class: 'download-integrity', text: '检查时离线内容有更新，请重新检查。' }));
+        return;
+      }
+      suspect.clear();
+      for (const item of result.brokenItems || []) suspect.add(item.aid + ':' + item.photoId);
+      requestLibraryRender();
+      if (mode === 'full') refreshStorage();
       if (result.healthy) {
         integrityArea.replaceChildren(element('div', { class: 'download-integrity healthy', text: result.message }));
         return;
@@ -358,7 +386,14 @@ export function mountDownloadCenter(root, options = {}) {
           grouped.get(String(item.aid)).add(String(item.photoId));
         }
         for (const aid of result.brokenAlbumIds || []) if (!grouped.has(String(aid))) grouped.set(String(aid), new Set());
+        const full = [...grouped.values()].filter(ids => !ids.size).length;
+        if (!await confirmDialog({
+          title: '联网修复离线内容', trigger: repair,
+          message: `将为 ${grouped.size} 本作品添加下载任务。${full ? '其中 ' + full + ' 本无法定位到单话，需要重新下载整本。' : ''}`,
+          confirmText: '加入下载',
+        }) || destroyed || revision !== libraryRevision) return;
         for (const [aid, ids] of grouped) {
+          if (destroyed) return;
           const chapterIds = [...ids];
           await downloads.enqueueAlbum(aid, { chapterIds: chapterIds.length ? chapterIds : null, shunt: setting.shunt, concurrency: 3 });
         }
@@ -369,6 +404,9 @@ export function mountDownloadCenter(root, options = {}) {
         element('span', { text: result.message }), repair));
     } catch (error) {
       if (!destroyed) integrityArea.replaceChildren(element('div', { class: 'download-integrity broken', text: `完整性检查失败：${error.message}` }));
+    } finally {
+      checking = false;
+      if (!destroyed) check.disabled = false;
     }
   }
 
@@ -380,7 +418,9 @@ export function mountDownloadCenter(root, options = {}) {
   async function refreshStorageOnce() {
     try {
       const estimate = await getOfflineStorageEstimate();
-      if (!destroyed) storageText.textContent = estimate.browserQuota
+      if (destroyed) return;
+      usage.textContent = '存储与检查 · ' + bytes(estimate.offlineBytes) + (worker?.controller ? '' : ' · 离线启动未就绪');
+      storageText.textContent = estimate.browserQuota
         ? `漫画 ${bytes(estimate.offlineBytes)} · 浏览器 ${bytes(estimate.browserUsage)} / ${bytes(estimate.browserQuota)}${estimate.persistent ? ' · 已持久化' : ''}`
         : `漫画缓存 ${bytes(estimate.offlineBytes)}`;
     } catch (_) {
@@ -418,7 +458,7 @@ export function mountDownloadCenter(root, options = {}) {
         confirmText: '全部删除',
         danger: true,
       });
-      if (ok) await downloads.remove(task.id, { removeData: true });
+      if (ok && !destroyed) await downloads.remove(task.id, { removeData: true });
     }, 'danger'));
     if (restoreFocus) queueMicrotask(() => controls.querySelector('button:not(:disabled)')?.focus({ preventScroll: true }));
   }
@@ -452,7 +492,12 @@ export function mountDownloadCenter(root, options = {}) {
 
   function renderTasks(tasks) {
     if (destroyed) return;
-    const list = Array.isArray(tasks) ? tasks : [];
+    const bucket = task => ACTIVE_TASK_STATUSES.has(task.status) ? 0 : task.status === 'completed' ? 2 : 1;
+    const buckets = groups.map(() => []);
+    for (const task of Array.isArray(tasks) ? tasks : []) {
+      buckets[bucket(task)].push(task);
+    }
+    const list = buckets.flat();
     latestTasks = list;
     const wanted = new Set(list.map((task) => String(task.id)));
     let removedFocusedTask = false;
@@ -463,11 +508,22 @@ export function mountDownloadCenter(root, options = {}) {
       taskNodes.delete(id);
     }
     taskHeading.textContent = `下载任务 (${list.length})`;
-    taskEmpty.hidden = list.length > 0;
+    taskPanel.hidden = !list.length;
+    const summary = [];
+    groups.forEach(({ title, label, group }, i) => {
+      const count = buckets[i].length;
+      group.hidden = !count;
+      if (count) summary.push(title + ' ' + count);
+      label.textContent = title + ' (' + count + ')';
+      groups[i].cursor = undefined;
+    });
+    taskSummary.textContent = '任务 · ' + summary.join(' · ');
+    taskSummary.classList.toggle('attention', buckets[1].length > 0);
     batchToggle.hidden = list.length === 0;
     if (!list.length && batchMode) setBatchMode(false);
-    let cursor = taskEmpty.nextSibling;
     for (const task of list) {
+      const group = groups[bucket(task)];
+      if (group.cursor === undefined) group.cursor = group.list.firstChild;
       const id = String(task.id);
       let record = taskNodes.get(id);
       if (!record) {
@@ -487,14 +543,15 @@ export function mountDownloadCenter(root, options = {}) {
       updateTaskControls(record, task);
       // 即使节点仍 connected，把带焦点的 article 再 append 到原父节点也会让
       // Chromium 将焦点退回 body。只有顺序确实变化时才移动节点，并保留原控件焦点。
-      if (record.article !== cursor) {
+      if (record.article !== group.cursor) {
         const focused = record.article.contains(document.activeElement) ? document.activeElement : null;
-        taskArea.insertBefore(record.article, cursor);
+        if (focused) group.group.open = true;
+        group.list.insertBefore(record.article, group.cursor);
         if (focused?.isConnected && document.activeElement !== focused) {
           queueMicrotask(() => focused.isConnected && focused.focus({ preventScroll: true }));
         }
       }
-      cursor = record.article.nextSibling;
+      group.cursor = record.article.nextSibling;
     }
     if (removedFocusedTask) {
       const next = batchMode
@@ -516,128 +573,190 @@ export function mountDownloadCenter(root, options = {}) {
     }, 120);
   }
 
+  function canRead(aid, ch) {
+    return offlineChapterReady(ch) && !suspect.has(aid + ':' + ch.photoId);
+  }
+
+  // 一次只挂载用户展开的操作层。即使有数千话，默认每本书也只有一个阅读入口。
+  function makeAlbum({ album, chapters }, recent, urls, next) {
+    const aid = String(album.aid);
+    const name = album.name || '漫画 ' + aid;
+    let previous = libraryState.get(aid);
+    const selected = new Set();
+    const ready = chapters.filter(ch => canRead(aid, ch));
+    const ids = new Set(ready.map(ch => String(ch.photoId)));
+    const last = recent.get(aid)?.entries.find(item => ids.has(String(item.photoId)));
+    const start = last ? ready.find(ch => String(ch.photoId) === String(last.photoId)) : ready[0];
+    const waiting = chapters.length - ready.length;
+    const count = ready.length + ' 话可读' + (waiting ? ' · ' + waiting + ' 话待核对' : '');
+    let cover = element('div', { class: 'offline-cover placeholder' }, icon('book-open', 24));
+    if (album.coverBlob instanceof Blob && album.coverBlob.size) {
+      const src = URL.createObjectURL(album.coverBlob);
+      urls.add(src);
+      const image = element('img', { class: 'offline-cover', src, alt: '', loading: 'lazy', decoding: 'async' });
+      image.addEventListener('error', () => image.replaceWith(element('div', { class: 'offline-cover placeholder' }, icon('book-open', 24))), { once: true });
+      cover = image;
+    }
+
+    const position = last && readingPosition({ ...last, chapterName: last.chapterName || start.name }, { compact: true });
+    const body = element('div', { class: 'offline-album-body' },
+      element('strong', { text: name }),
+      element('span', { class: 'download-meta', text: count }),
+      position?.text ? element('span', { class: 'offline-position', text: position.text }) : null);
+    if (position?.percent != null) {
+      const fill = element('i');
+      fill.style.width = position.percent + '%';
+      body.append(element('div', { class: 'continue-progress' }, fill));
+    }
+    const actionsLabel = element('span', { text: '选话与管理' });
+    const panel = disclosure('offline-tools', actionsLabel);
+    const state = { panel, selected, controls: new Map(), chapterList: null, scrollTop: 0 };
+    const control = (id, node) => { state.controls.set(id, node); return node; };
+    next.set(aid, state);
+    control('summary', panel.querySelector('summary'));
+    const read = start ? control('open', actionButton(last ? '续读' : '阅读',
+      () => openChapter(aid, start.photoId), 'primary offline-read')) : null;
+    if (read) read.setAttribute('aria-label', (last ? '离线续读 ' : '离线阅读 ') + name);
+
+    function renderTools() {
+      if (!panel.open || state.chapterList) return;
+      const list = state.chapterList = element('div', { class: 'offline-chapter-list' });
+      const exportButton = (format, scope, chapter) => {
+        const single = scope === 'one';
+        const label = single ? format : scope === 'selected'
+          ? (format === 'PDF' ? '所选合并 PDF' : '所选 ZIP') : '导出整本 ' + format;
+        const button = actionButton(label, async (trigger) => {
+          const items = single ? [chapter]
+            : scope === 'selected' ? ready.filter(item => selected.has(String(item.photoId))) : ready;
+          if (!items.length || !await confirmLargeExport(format, items, trigger) || destroyed) return;
+          if (single) return (format === 'PDF' ? exportChapterPdf : exportChapterZip)(aid, chapter.photoId);
+          return (format === 'PDF' ? exportAlbumPdf : exportAlbumZip)(aid, { chapterIds: items.map(item => item.photoId) });
+        });
+        if (single) button.setAttribute('aria-label', label + '：' + (chapter.name || chapter.photoId));
+        return control(scope + ':' + format + ':' + (chapter?.photoId || ''), button);
+      };
+      const selectedZip = exportButton('ZIP', 'selected');
+      const selectedPdf = exportButton('PDF', 'selected');
+      function refreshSelection() {
+        actionsLabel.textContent = '选话与管理' + (selected.size ? ' · 已选 ' + selected.size : '');
+        selectedZip.disabled = selectedPdf.disabled = !selected.size;
+      }
+      for (const chapter of chapters) {
+        const id = String(chapter.photoId);
+        const title = chapter.name || '章节 ' + id;
+        const row = element('div', { class: 'offline-chapter-row' });
+        const available = ids.has(id);
+        const caption = element('div', { class: 'offline-chapter-name' },
+          element('span', { text: title }),
+          element('small', { text: `${chapter.imageCount || 0} 页 · ${bytes(chapter.totalBytes)}${available ? '' : ' · 未完成或异常'}` }));
+        if (available) {
+          const box = control('select:' + id, element('input', { type: 'checkbox', 'aria-label': '选择导出 ' + title }));
+          if (previous?.selected.has(id)) { selected.add(id); box.checked = true; }
+          box.addEventListener('change', () => {
+            if (box.checked) selected.add(id); else selected.delete(id);
+            refreshSelection();
+          });
+          const open = control('read:' + id, actionButton('阅读', () => openChapter(aid, id)));
+          open.setAttribute('aria-label', '离线阅读 ' + title);
+          row.append(element('label', {}, box, caption),
+            element('div', { class: 'download-actions compact' }, open,
+              exportButton('ZIP', 'one', chapter), exportButton('PDF', 'one', chapter)));
+        } else row.append(caption);
+        list.append(row);
+      }
+      refreshSelection();
+      const actions = element('div', { class: 'download-actions' });
+      if (ready.length) actions.append(selectedZip, selectedPdf, exportButton('ZIP', 'album'), exportButton('PDF', 'album'));
+      actions.append(control('delete', actionButton('删除离线漫画', async trigger => {
+        const ok = await confirmDialog({
+          title: '删除离线漫画', trigger,
+          message: `确定删除“${name}”的全部离线内容吗？此操作不可恢复。`,
+          confirmText: '删除离线漫画', danger: true,
+        });
+        if (ok && !destroyed) {
+          await downloads.removeAlbum(aid);
+          if (!destroyed) await Promise.all([requestLibraryRender(), refreshStorage()]);
+        }
+      }, 'danger')));
+      if (chapters.length) panel.append(list);
+      if (waiting || !chapters.length) panel.append(element('p', { text: '未完成的话不参与阅读与导出，可在存储与检查中核对。' }));
+      panel.append(actions);
+    }
+    if (previous?.panel.open || previous?.selected.size) {
+      panel.open = true;
+      renderTools();
+      panel.open = previous.panel.open;
+      state.scrollTop = previous.chapterList?.scrollTop || previous.scrollTop;
+    }
+    previous = null; // 不把历次刷新前的整套 DOM 留在闭包里。
+    panel.addEventListener('toggle', () => {
+      renderTools();
+      if (panel.open && state.scrollTop) {
+        state.chapterList.scrollTop = state.scrollTop;
+        state.scrollTop = 0;
+      }
+    });
+    return element('article', { class: 'offline-album' },
+      element('div', { class: 'offline-hero' }, cover, body, read), panel);
+  }
+
   async function renderLibraryOnce() {
     const albums = await listOfflineAlbums();
     if (destroyed) return;
-    const rows = await Promise.all(albums.map(async (album) => ({
-      album,
-      chapters: await listOfflineChapters(album.aid),
+    const rows = await Promise.all(albums.map(async album => ({
+      album, chapters: await listOfflineChapters(album.aid),
     })));
     if (destroyed) return;
-
-    const nextCoverUrls = new Set();
-    const nextLibraryState = new Map();
+    const recent = new Map();
+    for (const item of getLocalHistory()) {
+      const aid = String(item.aid);
+      if (!recent.has(aid)) recent.set(aid, { rank: recent.size, entries: [] });
+      recent.get(aid).entries.push(item);
+    }
+    const urls = new Set();
+    const next = new Map();
     const focused = document.activeElement;
     const focusTop = libraryArea.contains(focused) ? focused.getBoundingClientRect().top : null;
     let nextFocus = null;
-    let adoptedCoverUrls = false;
     try {
-      const albumGrid = element('div', { class: 'offline-album-grid' });
-      for (const { album, chapters } of rows) {
-      let cover = '';
-      if (album.coverBlob instanceof Blob) {
-        cover = URL.createObjectURL(album.coverBlob);
-        nextCoverUrls.add(cover);
+      const grid = element('div', { class: 'offline-album-grid' });
+      const pending = element('div', { class: 'offline-album-grid' });
+      const rank = row => recent.get(String(row.album.aid))?.rank ?? recent.size;
+      for (const row of rows.sort((a, b) => rank(a) - rank(b))) {
+        const place = row.chapters.some(ch => canRead(row.album.aid, ch)) ? grid : pending;
+        place.append(makeAlbum(row, recent, urls, next));
       }
-      const chapterList = element('div', { class: 'offline-chapter-list' });
-      // 后台完成其他任务也会刷新资料库。只延续仍存在且已完成的选章，不跨作品复用。
-      const previous = libraryState.get(album.aid);
-      const selectedChapters = new Set();
-      const checkboxes = new Map();
-      nextLibraryState.set(album.aid, {
-        chapterList, selectedChapters, checkboxes, scrollTop: previous?.chapterList.scrollTop || 0,
-      });
-      const selectedZip = actionButton('所选 ZIP', () => exportAlbumZip(album.aid, { chapterIds: [...selectedChapters] }));
-      const selectedPdf = actionButton('所选合并 PDF', async () => {
-        const chapterIds = [...selectedChapters];
-        if (!await confirmLargePdf(chapters, chapterIds)) return null;
-        return exportAlbumPdf(album.aid, { chapterIds });
-      });
-      selectedZip.disabled = true;
-      selectedPdf.disabled = true;
-      const refreshSelected = () => {
-        selectedZip.disabled = selectedChapters.size === 0;
-        selectedPdf.disabled = selectedChapters.size === 0;
-      };
-      for (const chapter of chapters) {
-        const rowActions = element('div', { class: 'download-actions compact' });
-        if (chapter.complete) {
-          const checkbox = element('input', { type: 'checkbox', 'aria-label': `选择导出 ${chapter.name || chapter.photoId}` });
-          const id = String(chapter.photoId);
-          checkboxes.set(id, checkbox);
-          if (previous?.selectedChapters.has(id)) {
-            checkbox.checked = true;
-            selectedChapters.add(id);
+      if (focusTop !== null) {
+        for (const [aid, book] of libraryState) {
+          for (const [key, node] of book.controls) {
+            if (node === focused) nextFocus = next.get(aid)?.controls.get(key) || next.get(aid)?.controls.get('summary');
           }
-          if (focusTop !== null && previous?.checkboxes.get(id) === focused) nextFocus = checkbox;
-          checkbox.addEventListener('change', () => {
-            if (checkbox.checked) selectedChapters.add(id);
-            else selectedChapters.delete(id);
-            refreshSelected();
-          });
-          rowActions.append(
-            checkbox,
-            actionButton('阅读', () => openChapter(album.aid, chapter.photoId), 'primary'),
-            actionButton('ZIP', () => exportChapterZip(album.aid, chapter.photoId)),
-            actionButton('PDF', () => exportChapterPdf(album.aid, chapter.photoId)),
-          );
         }
-        chapterList.append(element('div', { class: 'offline-chapter-row' },
-          element('span', { text: chapter.name || `章节 ${chapter.photoId}` }),
-          element('small', { text: `${chapter.imageCount || 0} 页 · ${bytes(chapter.totalBytes)}${chapter.complete ? '' : ' · 未完成'}` }),
-          rowActions,
-        ));
       }
-      refreshSelected();
-      const albumActions = element('div', { class: 'download-actions' },
-        actionButton('导出整本 ZIP', () => exportAlbumZip(album.aid)),
-        actionButton('导出整本 PDF', async () => (await confirmLargePdf(chapters)) ? exportAlbumPdf(album.aid) : null),
-        selectedZip,
-        selectedPdf,
-        actionButton('删除离线漫画', async () => {
-          const ok = await confirmDialog({
-            title: '删除离线漫画',
-            message: `确定删除“${album.name || album.aid}”的全部离线内容吗？此操作不可恢复。`,
-            confirmText: '删除离线漫画',
-            danger: true,
-          });
-          if (ok) {
-            await downloads.removeAlbum(album.aid);
-            await requestLibraryRender();
-            await refreshStorage();
-          }
-        }, 'danger'),
-      );
-        albumGrid.append(element('article', { class: 'offline-album' },
-        cover ? element('img', { class: 'offline-cover', src: cover, alt: '' }) : element('div', { class: 'offline-cover placeholder', text: 'JM' }),
-        element('div', { class: 'offline-album-body' },
-          element('div', { class: 'download-task-row' },
-            element('strong', { text: album.name || `漫画 ${album.aid}` }),
-            element('span', { text: `${chapters.filter((chapter) => chapter.complete).length}/${chapters.length} 章` }),
-          ),
-          chapterList,
-          albumActions,
-        ),
-        ));
+      const title = element('h2', { text: '可离线阅读 · ' + grid.childElementCount + ' 本', tabindex: '-1' });
+      const waiting = element('h2', { text: '待核对 · ' + pending.childElementCount + ' 本', tabindex: '-1' });
+      if (albums.length) libraryArea.replaceChildren(
+        ...(grid.childElementCount ? [title, grid] : []), ...(pending.childElementCount ? [waiting, pending] : []));
+      else libraryArea.replaceChildren(
+        emptyState('这里还没有离线作品', '在作品详情中下载单话、选定章节或整本书。'),
+        element('a', { class: 'btn', href: '#/favorites', text: '去收藏找书' }));
+      libraryState = next;
+      for (const state of next.values()) {
+        if (state.panel.open && state.scrollTop) {
+          state.chapterList.scrollTop = state.scrollTop;
+          state.scrollTop = 0;
+        }
       }
-      const libraryNodes = [element('h2', { text: `离线资料库 (${albums.length})` }), albumGrid];
-      if (!albums.length) libraryNodes.push(emptyState('离线资料库为空', '下载完成的漫画会显示在这里。'));
-      libraryArea.replaceChildren(...libraryNodes);
-      libraryState = nextLibraryState;
-      for (const { chapterList, scrollTop } of libraryState.values()) {
-        if (scrollTop) chapterList.scrollTop = scrollTop;
-      }
-      if (nextFocus) {
+      if (focusTop !== null) {
+        nextFocus ||= libraryArea.querySelector('h2, a');
         nextFocus.focus({ preventScroll: true });
-        window.scrollBy({ top: nextFocus.getBoundingClientRect().top - focusTop, behavior: 'instant' });
+        if (nextFocus !== title && nextFocus !== waiting) window.scrollBy({ top: nextFocus.getBoundingClientRect().top - focusTop, behavior: 'instant' });
       }
       for (const url of coverUrls) URL.revokeObjectURL(url);
       coverUrls.clear();
-      for (const url of nextCoverUrls) coverUrls.add(url);
-      adoptedCoverUrls = true;
+      for (const url of urls) coverUrls.add(url);
     } finally {
-      // createObjectURL 之后任一 DOM 构建步骤抛错时，也不能遗留本轮临时 URL。
-      if (!adoptedCoverUrls) for (const url of nextCoverUrls) URL.revokeObjectURL(url);
+      for (const url of urls) if (!coverUrls.has(url)) URL.revokeObjectURL(url);
     }
   }
 
@@ -654,7 +773,7 @@ export function mountDownloadCenter(root, options = {}) {
         for (const url of coverUrls) URL.revokeObjectURL(url);
         coverUrls.clear();
         libraryState.clear();
-        libraryArea.replaceChildren(emptyState('下载中心加载失败', error.message || '请稍后重试。'));
+        libraryArea.replaceChildren(emptyState('下载中心加载失败', error.message || '请稍后重试。'), actionButton('重试', refresh));
       }
     }).finally(() => { libraryRenderPromise = null; });
     return libraryRenderPromise;
@@ -670,6 +789,11 @@ export function mountDownloadCenter(root, options = {}) {
   function handleDownloadChange(tasks, _task, type) {
     scheduleTaskRender(tasks);
     if (['complete', 'error', 'remove', 'data-remove', 'restore'].includes(type)) {
+      libraryRevision++;
+      if (!checking) integrityArea.replaceChildren();
+      if (type === 'complete' || type === 'data-remove') {
+        for (const key of suspect) if (key.startsWith(_task?.aid + ':')) suspect.delete(key);
+      }
       requestLibraryRender();
       refreshStorage();
     }
@@ -677,9 +801,9 @@ export function mountDownloadCenter(root, options = {}) {
 
   const unsubscribe = downloads.subscribe(handleDownloadChange);
   refresh().catch((error) => {
-    if (!destroyed) libraryArea.replaceChildren(emptyState('下载中心加载失败', error.message || '请稍后重试。'));
+    if (!destroyed) libraryArea.replaceChildren(emptyState('下载中心加载失败', error.message || '请稍后重试。'), actionButton('重试', refresh));
   });
-  runAutomaticIntegrityCheck();
+  checkLibrary(setting.cacheIntegrityCheckMode);
 
   function destroy() {
     if (destroyed) return;

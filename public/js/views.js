@@ -10,7 +10,7 @@ import { setting, getLocalHistory, readingPosition, getSearchHistory, addSearchH
 import { icon } from './icons.js';
 import { trackComic } from './analytics-client.js';
 import { replaceCurrentRouteHash, replaceRouteHash, favoritesReturnTarget, returnToFavorites } from './navigation.js';
-import { getOfflineChapter, listOfflineChapters } from './offline.js';
+import { getOfflineChapter, listOfflineChapters, offlineChapterReady } from './offline.js';
 import {
   buildSearchQuery, deserializeExcludedTags, filterComics, isComicBlocked,
   normalizeTags, parseSearchSyntax, searchContentWithoutExcludedTags, serializeExcludedTags,
@@ -349,7 +349,7 @@ export function homeView(root, ctx) {
       const available = await Promise.all(recent.map(async (it) => {
         if (!/^\d+$/.test(it?.aid) || !/^\d+$/.test(it.photoId || it.aid)) return null;
         const chapter = await getOfflineChapter(it.aid, it.photoId || it.aid).catch(() => null);
-        return chapter?.complete === true ? it : null;
+        return offlineChapterReady(chapter) ? it : null;
       }));
       if (destroyed || isInactive(ctx) || controller.signal.aborted || seq !== loadSeq
           || document.documentElement.dataset.appLocked === '1' || document.getElementById('app')?.inert) return;
@@ -1403,7 +1403,7 @@ export async function albumView(root, id, ctx) {
       if (isInactive(ctx) || !body.isConnected) return;
       downloaded.clear();
       for (const chapter of chapters) {
-        if (chapter.complete && Number(chapter.imageCount) > 0) downloaded.add(String(chapter.photoId));
+        if (offlineChapterReady(chapter)) downloaded.add(String(chapter.photoId));
       }
       directory?.syncDownloaded();
       const saved = downloaded.has(targetPhoto);

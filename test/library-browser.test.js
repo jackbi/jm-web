@@ -127,10 +127,68 @@ async function discovery({ createTab, origin }) {
   console.log('子分类深链与返回、排行维度、每周 7 类与零编号、跨期慢响应隔离通过');
 }
 
+async function accountHistory({ createTab, origin }) {
+  const tab = await createTab();
+  const open = () => tab.goto(origin + '/#/watch-history');
+  const items = [
+    { id:'181', album_id:'100', photo_id:'7091', name:'海岛 第 1 话' },
+    { id:'182', album_id:'100', photo_id:'7092', name:'海岛 第 2 话' },
+    { id:'183', name:'长夜', _historyIds:['789'] },
+    { id:'184', name:'旅行' },
+  ];
+  let delay;
+  const writes = [];
+  await tab.route('**/api/history?*', r => r.fulfill({ json: { scope:'cloud', data:{ list: items, total:4 } } }));
+  await tab.route('**/api/history/delete', async r => {
+    const {id} = r.request().postDataJSON();
+    writes.push(id);
+    if (delay) await delay;
+    if (id === '183') return r.fulfill({status: 504, json:{error:'timeout'}});
+    await r.fulfill({ json: { ok:true, scope:id === '181' ? 'session' : 'cloud' } });
+  });
+  await open();
+  const rows = tab.locator('.watch-history .local-history-item');
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 3);
+  assert.equal(await rows.first().locator('.local-history-album').getAttribute('href'), '#/album/100');
+  assert.equal(await rows.first().locator('.history-resume').getAttribute('href'), '#/read/7091?aid=100');
+  assert.equal(await rows.nth(1).locator('.history-resume').count(), 0, '只有记录 ID 不能推断话号');
+  assert.equal(await tab.locator('.local-history-item a button').count(), 0);
+  const search = tab.locator('.local-history-controls input');
+  await search.fill('长夜');
+  assert.equal(await tab.locator('.local-history-item:visible').count(), 1);
+  await search.fill('');
+  const baseline = await tab.evaluate(() => localStorage.jmw_local_history);
+  const clear = tab.getByText('清空已加载', {exact:true});
+  await clear.click();
+  await tab.locator('.jmw-modal-actions .danger').click();
+  const outcome = tab.locator('.history-outcome');
+  await outcome.getByRole('button',{name:'刷新',exact:true}).waitFor();
+  assert.match(await outcome.textContent(), /云端删除 1 条.*仅本会话隐藏 1 条.*未确认/);
+  assert.deepEqual(writes, ['181','182','183']);
+  assert(await clear.isDisabled());
+  assert.equal(await tab.evaluate(() => localStorage.jmw_local_history), baseline);
+  await outcome.getByRole('button',{name:'刷新',exact:true}).click();
+  await rows.first().waitFor();
+  let release;
+  delay = new Promise(resolve => { release = resolve; });
+  await clear.click();
+  await tab.locator('.jmw-modal-actions .danger').click();
+  await outcome.getByText('停止').waitFor();
+  await tab.locator('.history-source a[href="#/local-history"]').click();
+  await tab.locator('.history-page:not(.watch-history) .history-resume').first().waitFor();
+  release();
+  await tab.waitForTimeout(120);
+  assert.deepEqual(writes, ['181','182','183','181'], '离开后不可续发已确认队列的下一条');
+  await tab.context().close();
+  console.log('账号历史分组、独立续读、确认范围、云端与会话分流、结果未知和离页停止通过');
+}
+
 async function run(engine) {
   await withSite(engine, async site => {
     await home(site);
     await discovery(site);
+    await accountHistory(site);
   });
 }
 

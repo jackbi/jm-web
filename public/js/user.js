@@ -91,7 +91,7 @@ export function parseFavoriteCount(payload) {
   return null;
 }
 
-/** 历史条目统一使用安全的漫画详情路由；阅读器章节由详情页的“继续阅读”进入。 */
+/** 历史封面使用作品详情路由；续读是独立的章节链接。 */
 export function localHistoryHref(item) {
   const aid = item && typeof item === 'object'
     ? (keyText(item.aid) || keyText(item.AID)) : '';
@@ -242,7 +242,7 @@ export function dedupeHistoryItems(items, groups = new Map()) {
     // 多条异常记录吞掉；在当前页内用索引做最后的隔离。
     const key = canonicalHistoryKey(raw) || `unknown:${state.size}:${unique.length}`;
     let representative = state.get(key);
-    const ids = historyItemIds(raw);
+    const ids = [itemIdText(raw)].filter(id => /^\d{1,12}$/.test(id));
     if (representative) {
       const merged = new Set(historyItemIds(representative));
       ids.forEach((id) => merged.add(id));
@@ -1500,182 +1500,228 @@ export function favoritesView(root, params, ctx) {
 
 /* ============================== 云端阅读历史 ============================== */
 
-export function watchHistoryView(root) {
-  const page = h('div', { class: 'page history-page' });
-  const loaded = new Map();
-  // canonicalHistoryKey -> 代表条目。代表条目的 _historyIds 会收集同一作品
-  // 下的多个章节记录，删除时一次性处理，避免刷新后“重复”回来。
-  const historyGroups = new Map();
-  const seenHistoryItems = new Set();
-  const seenHistoryPages = new Set();
-  let bulkDeleting = false;
-  const scopeHint = h('div', { class: 'hint', style: 'margin:0 2px 8px' },
-    '登录后优先删除 JM 账号云端历史；云端不可用时只会在本会话隐藏。');
-  const clearLoaded = h('button', {
-    class: 'btn', type: 'button', disabled: true,
-    onclick: async () => {
-      if (bulkDeleting || !loaded.size) return;
-      const ok = await confirmDialog({
-        title: '清空已加载历史',
-        message: `删除当前已加载的 ${loaded.size} 部作品历史？云端失败时将仅在本会话隐藏。`,
-        confirmText: '删除历史',
-        danger: true,
-      });
-      if (!ok) return;
-      bulkDeleting = true;
-      clearLoaded.disabled = true;
-      try {
-        let success = 0;
-        let cloud = 0;
-        let session = 0;
-        for (const record of [...loaded.values()]) {
-          const result = await deleteHistoryGroup(record);
-          success += result.success;
-          cloud += result.cloud;
-          session += result.session;
-        }
-        const scopeText = cloud && session
-          ? `（云端 ${cloud}，仅本会话隐藏 ${session}）`
-          : (cloud ? '（已从云端删除）' : '（仅本会话隐藏）');
-        toast(`已处理 ${success} 条历史记录${scopeText}`);
-      } finally {
-        bulkDeleting = false;
-        updateClearLoaded();
-      }
-    },
-  }, '清空已加载');
-  page.append(
-    h('div', { class: 'list-head' }, subpageBackLink('#/user', '个人中心'), h('h2', null, '账号阅读历史')),
-    scopeHint,
-    h('div', { class: 'action-bar', style: 'margin:2px 0 10px' }, clearLoaded),
-  );
+// 封面、正文与更多操作是三个同级控件，不能把按钮塞进整卡链接。
+function historyAlbumId(item) {
+  return [item.album_id, item.albumId, item.album?.id, item.aid, item.AID, item.series_id, item.id]
+    .map(keyText).find(id => /^[1-9]\d{0,11}$/.test(id)) || '';
+}
+
+// 账号记录只消费上游明确给出的章节，不拿作品 ID 或可删除的历史 ID 猜话号。
+function historyRow(item, { local, onRemove }) {
+  const aid = local ? keyText(item.aid || item.AID)
+    : historyAlbumId(item);
+  const photoId = keyText(item.photoId || item.photo_id || item.chapterId || item.chapter_id);
+  const name = historyFieldText(item, HISTORY_TITLE_FIELDS) || (aid ? '漫画 ' + aid : '未命名记录');
+  const href = localHistoryHref({ aid });
+  const offline = local && item.offline;
+  const resume = href && /^\d+$/.test(photoId)
+    ? (offline ? `#/offline/${aid}/${photoId}` : `#/read/${photoId}?aid=${aid}`) : '';
+  const { text, percent } = local ? readingPosition(item) : {
+    text: historyFieldText(item, ['chapterName', 'chapter_name', 'photo_name', ...HISTORY_AUTHOR_FIELDS]),
+    percent: null,
+  };
+  const info = [offline ? '离线' : '', fmtTime(item.ts || item.addtime || item.updated_at)].filter(Boolean);
+  const cover = h('div', { class: 'local-history-cover' });
+  if (navigator.onLine === false) cover.append(icon('book-open', 22));
+  else {
+    const image = h('img', { loading: 'lazy', decoding: 'async', alt: '', fetchpriority: 'low' });
+    cover.append(image);
+    installImageRetry(image, imgSrc({ ...item, id: aid, aid }), { lazy: true });
+  }
+  const album = h('a', { class: 'local-history-album', href: href || null, 'aria-label': '查看' + name + '主页' }, cover);
+  const link = h('a', { class: 'history-copy' + (resume ? ' history-resume' : ''),
+    href: resume || href || null, 'aria-label': [resume ? '继续阅读' : '查看作品', name, text].filter(Boolean).join('，') },
+  h('div', { class: 'history-copy-body' },
+    h('div', { class: 'name' }, name),
+    text ? h('div', { class: 'foot' }, text) : null,
+    percent != null ? h('div', { class: 'continue-progress' }, h('i', { style: { width: percent + '%' } })) : null,
+    info.length ? h('div', { class: 'history-time' }, info.join(' · ')) : null),
+  resume ? icon('play', 18) : href ? icon('chevron-right', 17) : null);
+  const more = onRemove ? h('button', {
+    class: 'icon-btn history-more', type: 'button', title: '更多操作', 'aria-haspopup': 'dialog',
+    'aria-label': name + '的更多操作', onclick: () => onRemove({ aid, photoId, name, href, resume }, more),
+  }, icon('more', 20)) : null;
+  return h('div', { class: 'local-history-item' }, album, link, more);
+}
+
+function historyActions(record) {
+  if (!record?.href) return null;
+  return h('div', { class: 'history-actions' },
+    record.resume ? h('a', { class: 'choice-row', href: record.resume }, '继续阅读', icon('play', 17)) : null,
+    h('a', { class: 'choice-row', href: record.href }, '作品详情', icon('book-open', 17)));
+}
+
+export function watchHistoryView(root, ctx) {
+  const page = h('div', { class: 'page page-medium history-page watch-history' });
+  const records = new Map();
+  const groups = new Map();
+  const seenItems = new Set();
+  const seenPages = new Set();
+  let disposed = false;
+  let busy = false;
+  let uncertain = false;
+  let changed = false;
+  let autoLoad = true;
+  let stopped = false;
+  let list;
+  const inactive = () => disposed || isInactive(ctx);
+  const key = 'watch-history:' + ctx?.entryId;
+  const token = navigationState.token();
+  const saved = ctx?.restoreScroll && navigationState.get(key, 300_000)?.value;
+  const search = h('input', {
+    class: 'input', type: 'search', value: saved?.query || '', placeholder: '查找已加载的作品',
+    'aria-label': '查找已加载的账号历史', oninput: () => { filter(); list?.resume(); },
+  });
+  const count = h('span', { role: 'status' });
+  const scope = h('div', { class: 'history-scope' });
+  const clear = h('button', {
+    class: 'tool-action', type: 'button', disabled: true,
+    onclick: () => remove([...records.values()], null, clear),
+  }, icon('trash-2', 16), '清空已加载');
+  const nav = libraryHeader(page, ctx, 'history', { history: 'watch', actions: clear });
+  const notice = h('div', { class: 'history-outcome', role: 'status', hidden: true });
+  const none = h('div', { class: 'empty', hidden: true }, '已加载的记录没有匹配项');
+  page.append(h('div', { class: 'local-history-controls' }, search, count), scope, notice, none);
   root.append(page);
 
-  function updateClearLoaded() {
-    clearLoaded.disabled = bulkDeleting || loaded.size === 0;
-  }
-
-  async function deleteHistoryGroup(record) {
-    if (!record || record.deleting) return { success: 0, cloud: 0, session: 0 };
-    const ids = historyItemIds(record.item);
-    if (!ids.length) {
-      loaded.delete(record.key);
-      record.card?.remove();
-      updateClearLoaded();
-      return { success: 0, cloud: 0, session: 0 };
-    }
-    record.deleting = true;
-    const failed = [];
-    let success = 0;
-    let cloud = 0;
-    let session = 0;
-    for (const id of ids) {
-      try {
-        const result = await api.deleteHistory(id);
-        if (result?.scope === 'cloud') cloud++; else session++;
-        success++;
-      } catch (_) {
-        failed.push(id);
+  function filter() {
+    const query = search.value.trim().toLocaleLowerCase();
+    let visible = 0;
+    let canRemove = false;
+    for (const record of records.values()) {
+      record.card.hidden = !!query && !record.search.includes(query);
+      if (!record.card.hidden) visible++;
+      if (record.button) {
+        record.button.disabled = busy || uncertain;
+        canRemove = true;
       }
     }
-    record.item._historyIds = failed;
-    record.deleting = false;
-    if (!failed.length) {
-      record.card?.remove();
-      loaded.delete(record.key);
-    }
-    if (!bulkDeleting) updateClearLoaded();
-    return { success, cloud, session, failed };
+    search.disabled = busy;
+    count.textContent = query ? `${visible} / ${records.size}` : `已载 ${records.size}`;
+    none.hidden = !query || !records.size || visible > 0;
+    clear.disabled = busy || !canRemove || uncertain;
   }
 
-  function decorateHistory(item) {
-    item = item && typeof item === 'object' ? item : {};
-    const key = item._historyKey || canonicalHistoryKey(item);
-    const ids = historyItemIds(item);
-    // 历史删除接口只接受 JM 数字 ID；异常条目仍可展示，但不能把不可删除
-    // 的 fallback key 放进“清空已加载”集合里反复提交 400 请求。
-    const existing = loaded.get(key);
-    if (existing) {
-      const merged = new Set(historyItemIds(existing.item));
-      ids.forEach((id) => merged.add(id));
-      existing.item._historyIds = [...merged];
-      return null;
-    }
-    const card = comicCard(item);
-    card.classList.add('has-corner-action');
-    const record = { key, item, card, deleting: false };
-    const remove = h('button', {
-      class: 'card-corner-btn', type: 'button', title: '删除这条历史',
-      'aria-label': `删除${item.name || ids[0] || '该作品'}的历史`,
-      onclick: async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (bulkDeleting || record.deleting) return;
-        const ok = await confirmDialog({
-          title: '删除阅读历史',
-          message: `删除“${item.name || '该作品'}”的账号阅读历史？云端失败时将仅在本会话隐藏。`,
-          confirmText: '删除',
-          danger: true,
-        });
-        if (!ok) return;
-        remove.disabled = true;
-        try {
-          const result = await deleteHistoryGroup(record);
-          if (result.failed?.length) {
-            toast(`有 ${result.failed.length} 条历史删除失败，请稍后重试`);
-          } else {
-            const scope = result.cloud && result.session
-              ? '（云端与本会话）'
-              : (result.cloud ? '已从云端删除' : '仅在本会话隐藏');
-            toast(`历史记录${scope}`);
-          }
-        } catch (err) {
-          if (!isAbort(err)) toast(err.message);
-        } finally {
-          remove.disabled = false;
+  // 冻结确认时的记录集合，严格串行。取消、离页、换账号、结果未确认均不再发送下一条。
+  async function remove(targets, info, trigger) {
+    if (busy || uncertain || inactive()) return;
+    const tasks = targets.flatMap(record => historyItemIds(record.item).map(id => ({ id, record })));
+    if (!tasks.length) return;
+    busy = true;
+    stopped = false;
+    const ok = await confirmDialog({
+      title: info ? info.name : '清空已加载的账号历史？', trigger, body: historyActions(info),
+      message: `将删除${info ? '这部作品的' : '已加载的全部'} ${tasks.length} 条账号记录。云端删除失败时仅在本会话隐藏，不影响本机进度。`,
+      confirmText: '删除账号记录', danger: true,
+    });
+    if (inactive()) return;
+    if (!ok) { busy = false; filter(); list.resume(); return; }
+    filter();
+    const progress = h('span');
+    const stop = h('button', { class: 'btn', type: 'button', onclick: () => {
+      stopped = true;
+      stop.disabled = true;
+      stop.textContent = '正在停止…';
+    } }, '停止');
+    notice.hidden = false;
+    notice.replaceChildren(progress, stop);
+    let cloud = 0;
+    let session = 0;
+    for (const { id, record } of tasks) {
+      if (inactive() || stopped) break;
+      progress.textContent = `处理中 · ${cloud + session} / ${tasks.length}`;
+      try {
+        const result = await api.deleteHistory(id);
+        if (inactive()) return;
+        if (!result?.ok || !['cloud', 'session'].includes(result.scope)) { uncertain = true; break; }
+        if (result.scope === 'cloud') cloud++; else session++;
+        record.item._historyIds = historyItemIds(record.item).filter(value => value !== id);
+        if (!record.item._historyIds.length) {
+          record.card.remove();
+          records.delete(record.key);
+          groups.delete(record.key);
         }
-      },
-      onkeydown: (e) => e.stopPropagation(),
-    }, icon('trash-2', 14));
-    if (!ids.length) remove.hidden = true;
-    card.append(remove);
-    if (ids.length) loaded.set(key, record);
-    if (!bulkDeleting) updateClearLoaded();
-    return card;
+      } catch (_) {
+        uncertain = true;
+        break;
+      }
+    }
+    if (inactive()) return;
+    changed = true;
+    busy = false;
+    filter();
+    const result = [cloud ? '云端删除 ' + cloud + ' 条' : '', session ? '仅本会话隐藏 ' + session + ' 条' : '',
+      stopped ? '已停止' : '', uncertain ? '有未确认结果，请刷新核对' : ''].filter(Boolean).join(' · ');
+    const reload = h('button', { class: 'btn', type: 'button', onclick: () => list.refresh() }, '刷新');
+    notice.replaceChildren(h('span', null, result), reload);
+    reload.focus({ preventScroll: true });
+    list.resume();
   }
-
-  const list = infiniteList(async (p, signal) => {
+  function decorate(item) {
+    const record = {
+      key: item._historyKey, item,
+      search: [historyFieldText(item, HISTORY_TITLE_FIELDS), historyAuthorKey(item), 'JM' + historyAlbumId(item)].join(' ').toLocaleLowerCase(),
+    };
+    record.card = historyRow(item, {
+      local: false, onRemove: historyItemIds(item).length ? (info, trigger) => remove([record], info, trigger) : null,
+    });
+    record.button = record.card.querySelector('.history-more');
+    records.set(record.key, record);
+    return record.card;
+  }
+  list = infiniteList(async (p, signal) => {
     const res = await api.history(p, signal);
+    if (inactive() || signal.aborted) return { items: [], hasMore: false };
     const d = res.data || {};
     if (p === 1) {
-      scopeHint.textContent = res.scope === 'cloud'
-        ? '正在显示 JM 账号云端历史；删除成功时会同步到账号。'
-        : '当前未连接账号云端；删除操作只会在本会话隐藏记录。';
-      loaded.clear();
-      clearLoaded.disabled = true;
-      historyGroups.clear();
-      seenHistoryItems.clear();
-      seenHistoryPages.clear();
+      scope.textContent = res.scope === 'cloud' ? 'JM 账号记录 · 云端删除失败时仅在本会话隐藏'
+        : '当前记录仅在本会话中显示或隐藏';
+      records.clear();
+      groups.clear();
+      seenItems.clear();
+      seenPages.clear();
     }
-    const rawList = Array.isArray(d.list) ? d.list : [];
-    const repeatedPage = rememberSourcePage(sourcePageMarker(d, rawList), seenHistoryPages);
-    const deduped = dedupeUserListPage(rawList, seenHistoryItems);
+    const raw = Array.isArray(d.list) ? d.list : [];
+    const repeat = rememberSourcePage(sourcePageMarker(d, raw), seenPages);
+    const deduped = dedupeUserListPage(raw, seenItems);
     const source = filterComics(deduped.items, setting.blockedTagList || []);
-    const grouped = dedupeHistoryItems(source, historyGroups);
-    const declaredCount = finiteNonNegative(d.source_count);
-    const sourceCount = Math.max(rawList.length, declaredCount ?? 0);
-    return {
-      items: grouped.items.map(decorateHistory).filter(Boolean),
-      hasMore: userListPageHasMore({
-        total: d.total,
-        page: p,
-        sourceCount,
-        repeated: repeatedPage || (rawList.length > 0 && !deduped.hasNew),
-      }),
-    };
+    const grouped = dedupeHistoryItems(source, groups);
+    const items = grouped.items.map(decorate);
+    filter();
+    autoLoad = !!items.length;
+    return { items, hasMore: userListPageHasMore({
+      total: d.total, page: p, sourceCount: Math.max(raw.length, finiteNonNegative(d.source_count) ?? 0),
+      repeated: repeat || (raw.length > 0 && !deduped.hasNew),
+    }) };
+  }, {
+    canLoadMore: () => !busy && !changed && !inactive(), canRefresh: () => !busy,
+    autoLoad: () => autoLoad && !search.value.trim(),
+    onRefresh: () => {
+      changed = false;
+      uncertain = false;
+      notice.hidden = true;
+      records.clear();
+      filter();
+    },
+    empty: () => h('div', { class: 'empty grid-empty' }, '本页暂无可显示的账号记录',
+      h('a', { class: 'btn', href: '#/local-history' }, '查看本机历史')),
   });
   page.append(list.root);
-  return list.destroy;
+  const unsubscribe = navigationState.subscribe(reason => {
+    if (inactive() || !['unauthorized', 'auth', 'source', 'host', 'all'].includes(reason)) return;
+    disposed = true;
+    list.destroy();
+    clear.hidden = true;
+    page.replaceChildren(page.children[0], nav, nav.nextElementSibling,
+      h('div', { class: 'empty' }, '账号状态已变更', h('a', { class: 'btn primary', href: '#/user' }, '前往登录')));
+    if (reason !== 'unauthorized') ctx?.refresh?.();
+  });
+  return () => {
+    if (!disposed) navigationState.save(key, { query: search.value }, { token });
+    disposed = true;
+    unsubscribe();
+    list.destroy();
+  };
 }
 
 /* ============================== 本地阅读记录 ============================== */
@@ -1693,8 +1739,8 @@ export function localHistoryView(root, ctx) {
     value: saved?.query || '', oninput: () => { limit = step; render(); },
   });
   const clear = h('button', {
-    class: 'btn ghost sm', type: 'button', onclick: () => remove(),
-  }, icon('trash-2', 15), '清空全部');
+    class: 'tool-action', type: 'button', onclick: () => remove(null, clear),
+  }, icon('trash-2', 16), '清空本机');
   const list = h('div');
   const more = h('button', {
     class: 'btn block', type: 'button', onclick: () => {
@@ -1706,17 +1752,16 @@ export function localHistoryView(root, ctx) {
   });
   const count = h('span', { class: 'hint', role: 'status' });
   const controls = h('div', { class: 'local-history-controls' }, search, count);
-  page.append(subpageBackLink('#/user', '个人中心'),
-    h('div', { class: 'local-history-head' }, h('h2', null, '本地阅读记录'), clear),
-    controls, list, more);
+  libraryHeader(page, ctx, 'history', { actions: h('div', { class: 'local-history-head' }, clear) });
+  page.append(controls, list, more);
   root.append(page);
 
   async function remove(record, button) {
     const ok = await confirmDialog({
-      title: record ? '删除本地记录' : '清空本地阅读记录',
-      message: record ? `同时移除《${record.name}》本章的本地阅读进度？`
+      title: record ? record.name : '清空本机阅读记录？', trigger: button, body: historyActions(record),
+      message: record ? '删除本机记录会同时移除本章的阅读进度，不影响账号历史和已下载的图片。'
         : `确定清空本设备上的全部 ${history.length} 条阅读记录和进度吗？此操作不可恢复。`,
-      confirmText: record ? '删除' : '清空全部', danger: true,
+      confirmText: record ? '删除本机记录' : '清空全部', danger: true,
     });
     if (!ok || isInactive(ctx)) return;
     try {
@@ -1726,7 +1771,7 @@ export function localHistoryView(root, ctx) {
         removeLocalHistory(record.aid, record.photoId);
         history = history.filter(item => keyText(item.aid) !== record.aid || keyText(item.photoId) !== record.photoId);
         render();
-        next?.querySelector('a')?.focus({ preventScroll: true });
+        (next?.querySelector('a') || list.querySelector('a') || page.querySelector('.history-source a'))?.focus({ preventScroll: true });
       } else {
         clearLocalHistory();
         search.value = '';
@@ -1737,42 +1782,14 @@ export function localHistoryView(root, ctx) {
     } catch (_) { toast('无法更新本地记录，请检查浏览器存储权限'); }
   }
 
-  function historyRow(item) {
-    const aid = keyText(item.aid || item.AID);
-    const photoId = keyText(item.photoId || item.chapterId);
-    const name = keyText(item.name) || `漫画 ${aid}`;
-    const href = localHistoryHref(item);
-    const resume = href && /^\d+$/.test(photoId)
-      ? (item.offline ? `#/offline/${aid}/${photoId}` : `#/read/${photoId}?aid=${aid}`) : '';
-    const total = Math.max(0, Number(item.total) || 0);
-    const current = Math.min(total, Math.max(0, Number(item.page) || 0) + 1);
-    const image = h('img', { loading: 'lazy', alt: '', fetchpriority: 'low' });
-    installImageRetry(image, imgSrc({ ...item, aid }), { lazy: true });
-    const info = [item.offline ? '离线' : '', total ? `第 ${current} / ${total} 页` : '', fmtTime(item.ts)];
-    return h('div', { class: 'local-history-item' },
-      h('a', { class: 'local-history-album', href: href || null, 'aria-label': `查看${name}主页` },
-        h('div', { class: 'local-history-cover' }, image),
-        h('div', { class: 'body' },
-          h('div', { class: 'name' }, name),
-          h('div', { class: 'foot' }, info.filter(Boolean).join(' · ')),
-          total ? h('div', { class: 'continue-progress' },
-            h('i', { style: { width: Math.round(100 * current / total) + '%' } })) : null)),
-      resume ? h('a', { class: 'btn history-resume', href: resume, 'aria-label': `继续阅读${name}` },
-        icon('play', 15), '续读') : null,
-      h('button', {
-        class: 'icon-btn', type: 'button', title: '删除记录', 'aria-label': `删除${name}的本地阅读记录`,
-        onclick: event => remove({ aid, photoId, name }, event.currentTarget),
-      }, icon('trash-2', 17)));
-  }
-
   // 只保留当前显示的节点。筛选时复用交集，不重复取消/重发这部分封面请求。
   let rows = new Map();
   function render() {
     const q = search.value.trim().toLocaleLowerCase();
     const matches = q ? history.filter(item =>
-      [item.name, 'JM' + (item.aid || item.AID)].join(' ').toLocaleLowerCase().includes(q)) : history;
+      [item.name, item.chapterName, 'JM' + (item.aid || item.AID)].join(' ').toLocaleLowerCase().includes(q)) : history;
     const next = new Map();
-    for (const item of matches.slice(0, limit)) next.set(item, rows.get(item) || historyRow(item));
+    for (const item of matches.slice(0, limit)) next.set(item, rows.get(item) || historyRow(item, { local: true, onRemove: remove }));
     rows = next;
     list.replaceChildren(...rows.values());
     clear.hidden = controls.hidden = !history.length;

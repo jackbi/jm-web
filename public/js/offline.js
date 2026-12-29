@@ -330,12 +330,19 @@ export async function countOfflineImages(aid, photoId) {
   return requestPromise(tx.objectStore(STORE_IMAGES).index('chapterKey').count(chapterKey(aid, photoId)));
 }
 
+// 只核对目录元数据，绝不为列表读取整库 Blob。打开单章时仍要求每页都存在且序号有效。
+export function offlineChapterReady(chapter) {
+  const count = Number(chapter?.imageCount);
+  return chapter?.complete === true && /^\d+$/.test(String(chapter.photoId))
+    && Number.isSafeInteger(count) && count > 0;
+}
+
 export async function hasOfflineChapter(aid, photoId, { requireComplete = true } = {}) {
   const chapter = await getOfflineChapter(aid, photoId);
   if (!chapter) return false;
   if (!requireComplete) return true;
   const expected = Number(chapter.imageCount);
-  if (!chapter.complete || !Number.isInteger(expected) || expected <= 0) return false;
+  if (!offlineChapterReady(chapter)) return false;
   const rows = await listOfflineImages(aid, photoId);
   if (rows.length !== expected) return false;
   const indexes = new Set();

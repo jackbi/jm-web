@@ -842,6 +842,8 @@ export function openModal(options = {}) {
 export function confirmDialog({
   title = '确认操作',
   message = '',
+  body = null,
+  trigger = null,
   confirmText = '确认',
   cancelText = '取消',
   danger = false,
@@ -867,6 +869,7 @@ export function confirmDialog({
     const modal = openModal({
       title,
       description: message,
+      body, trigger,
       actions: [cancelBtn, confirmBtn],
       initialFocus: danger ? cancelBtn : confirmBtn,
       onClose: () => finish(false, null),

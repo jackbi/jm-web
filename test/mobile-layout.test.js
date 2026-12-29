@@ -192,17 +192,11 @@ assertRule(
   '.page 入场动画必须排除 .ai-page 且不得使用 both/forwards 残留 transform 包含块',
 );
 
-// 历史记录卡片内嵌角标删除按钮必须具备定位锚点并阻止外层 <a> 默认跳转。
-assertRule(
-  /\.comic-card\.has-corner-action\s*\{\s*position\s*:\s*relative\s*;\s*\}/,
-  '带角标操作的漫画卡片必须声明 position: relative',
-);
+// 封面、正文与更多相互独立；不能在链接中嵌套按钮。浏览器用例另测键盘激活与确认。
 const userSource = fs.readFileSync(path.join(root, 'public', 'js', 'user.js'), 'utf8');
-assert.match(
-  userSource,
-  /class:\s*'card-corner-btn'[\s\S]*?onclick:\s*async\s*\(e\)\s*=>\s*\{\s*e\.preventDefault\(\);\s*e\.stopPropagation\(\);/,
-  '历史卡片角标删除按钮必须同时调用 preventDefault 与 stopPropagation，防止触发外层链接跳转',
-);
+assert.match(userSource, /class: 'local-history-item' }, album, link, more\)/);
+assert.doesNotMatch(userSource, /card\.append\(remove\)/);
+assertRule(/\.local-history-item\s+\.history-more\s*\{[^}]*width:\s*44px;\s*height:\s*44px;/, '历史更多操作应保留 44px 热区');
 
 class FakeStyle {
   constructor() { this.values = new Map(); }
