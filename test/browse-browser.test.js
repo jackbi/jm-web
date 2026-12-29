@@ -39,6 +39,7 @@ function createFixture() {
     }
     let value = { data: {} };
     switch (endpoint) {
+      case 'auth': value = { ok:true }; break;
       case 'me': value = { user: { id: '1', username: '本机测试' } }; break;
       case 'home': value.data = Array.from({ length: 18 }, (_, i) => ({
         title: ['本周精选', '最新上架', '热门连载', '新作速递'][i % 4], type: 'promote', id: i + 1,

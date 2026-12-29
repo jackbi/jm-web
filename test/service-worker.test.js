@@ -499,7 +499,9 @@ function verifyShellInventory(shell) {
   assert.strictEqual(await (await versioned.staticRequest(newUrl)).text(), 'new:/js/api.js');
   assert.strictEqual(await (await versioned.staticRequest(oldUrl)).text(), 'old:/js/api.js');
   assert.strictEqual(await (await versioned.staticRequest('/js/api.js')).text(), 'new:/js/api.js');
-  assert.equal((await versioned.lifecycle('message', {type: 'SHELL_STATUS'}, true)).ready, true);
+  const state = await versioned.lifecycle('message', {type: 'SHELL_STATUS'}, true);
+  assert.equal(state.ready, true);
+  assert.equal(state.fingerprint, /name="jmw-shell" content="([^"]+)"/.exec(newHtml)[1]);
   assert.equal((await versioned.lifecycle('message', {type: 'CLEAR_SHELL_CACHE'}, true)).ok, true);
   assert.equal((await versioned.lifecycle('message', {type: 'SHELL_STATUS'}, true)).ready, false);
   assert.equal((await versioned.lifecycle('message', {type: 'PRECACHE_SHELL'}, true)).ok, false);

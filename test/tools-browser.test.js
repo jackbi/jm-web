@@ -154,6 +154,7 @@ async function entry({ createTab, origin }) {
     : r.fulfill({json:{user:null}}));
   await tab.route('**/api/auth', async r => {
     authCount++;
+    if (authCount === 1) return r.fulfill({json:{}});
     gate = false;
     await r.fulfill({json:{ok:true}});
   });
@@ -167,11 +168,15 @@ async function entry({ createTab, origin }) {
   assert.equal(await tab.locator('.continue-card').count(),0);
   await password.fill('test-secret');
   await password.press('Enter');
+  await tab.locator('#password-gate-error').filter({hasText:'未确认'}).waitFor();
+  assert.equal(await tab.locator('.continue-card').count(),0);
+  assert.equal(await onboarding.count(),0);
+  await password.press('Enter');
   await onboarding.waitFor();
   assert.equal(await password.count(),0);
   assert.equal(await onboarding.locator('input, select').count(),0);
   assert.equal(submitted,0);
-  assert.equal(authCount,1);
+  assert.equal(authCount,2);
   assert.equal(await tab.locator('.continue-card').count(),0);
   await tab.keyboard.press('Tab');
   assert(await onboarding.locator('button').evaluate(el => {
@@ -193,7 +198,7 @@ async function entry({ createTab, origin }) {
   await password.press('Enter');
   await tab.locator('.continue-card').first().waitFor();
   assert.equal(await onboarding.count(),0);
-  assert.equal(authCount,2);
+  assert.equal(authCount,3);
   await tab.context().close();
   console.log('横屏门禁、首次必要确认、验证前无历史、并发失效只重开一个口令层通过');
 }
@@ -293,10 +298,24 @@ async function operations({ createTab, origin }) {
   await tab.getByText('退出管理').click();
   await tab.locator('.ops-auth').waitFor();
   assert.equal(await tab.locator('.log-summary').count(),0);
+  await tab.evaluate(() => {
+    window.promptCount = 0;
+    const event = new Event('beforeinstallprompt',{cancelable:true});
+    event.prompt = async () => { window.promptCount++; };
+    event.userChoice = Promise.resolve({outcome:'dismissed'});
+    window.dispatchEvent(event);
+  });
   await tab.goto(origin + '/#/about');
   await tab.getByText('健康检查失败（503）').waitFor();
   await tab.getByText('JM Web 1.2.3',{exact:true}).waitFor();
   await tab.getByText('未能检查更新').waitFor();
+  assert.equal(await tab.evaluate(()=>window.promptCount),0);
+  const add = tab.locator('.device-status button').filter({hasText:'安装到设备'});
+  await add.click();
+  await add.waitFor({state:'hidden'});
+  assert.equal(await tab.evaluate(()=>window.promptCount),1);
+  await tab.evaluate(()=>window.dispatchEvent(new Event('appinstalled')));
+  await tab.getByText('已安装到本机').waitFor();
   healthy = true;
   await tab.getByText('重新检查').click();
   await tab.getByText('服务运行正常').waitFor();
@@ -307,7 +326,7 @@ async function operations({ createTab, origin }) {
   assert(!await tab.evaluate(k=>[localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(k)),key));
   assert(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await tab.context().close();
-  console.log('本机线路与全站权限、保存不明不连测、日志汇总筛选与清空核对、独立健康与更新状态通过');
+  console.log('本机线路与全站权限、保存不明不连测、日志汇总筛选与清空核对、独立健康、安装手势与更新状态通过');
 }
 
 async function extract({createTab,origin}) {

@@ -185,12 +185,15 @@ function clearShell() {
   return clearInFlight;
 }
 
-async function shellAvailable() {
-  if (!(await caches.keys()).includes(CONTROL)) return false;
+async function shellStatus() {
+  if (!(await caches.keys()).includes(CONTROL)) return { ready: false };
   const active = await activeName();
-  if (!(await caches.keys()).includes(active)) return false;
-  const urls = new Set((await (await caches.open(active)).keys()).map(req => req.url));
-  return SHELL.every(path => urls.has(new URL(path, self.location.origin).href));
+  if (!(await caches.keys()).includes(active)) return { ready: false };
+  const cache = await caches.open(active);
+  const urls = new Set((await cache.keys()).map(req => req.url));
+  if (!SHELL.every(path => urls.has(new URL(path, self.location.origin).href))) return { ready: false };
+  const index = await cache.match('/index.html');
+  return index ? { ready: true, fingerprint: shellFingerprint(await index.text()) } : { ready: false };
 }
 
 self.addEventListener('message', (event) => {
@@ -198,8 +201,8 @@ self.addEventListener('message', (event) => {
   if (type === 'SKIP_WAITING') self.skipWaiting();
   const port = event.ports?.[0];
   if (type === 'SHELL_STATUS' && port) {
-    event.waitUntil(shellAvailable().then(
-      ready => port.postMessage({ type, ok: true, ready }),
+    event.waitUntil(shellStatus().then(
+      status => port.postMessage({ type, ok: true, ...status }),
       () => port.postMessage({ type, ok: false }),
     ));
     return;

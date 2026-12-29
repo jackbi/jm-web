@@ -2,7 +2,7 @@
 import { applyTheme, setting } from './store.js';
 import { api, prefetchBootHome, markBootSeen, primeBootMe, commentAvatarSrc, navigationState } from './api.js';
 import { startAnalytics, trackPage } from './analytics-client.js';
-import { h, toast, errorBox, loadingBox, routeErrorMessage, disposeImageRetries, observeImageRetries } from './ui.js';
+import { h, toast, errorBox, loadingBox, routeErrorMessage, closeAllModals, disposeImageRetries, observeImageRetries } from './ui.js';
 import { icon, brandLogo } from './icons.js';
 import { homeView, searchView, categoryView, categoryListView, promoteListView, weekView, albumView } from './views.js';
 import { registerOfflineWorker } from './offline.js';
@@ -14,6 +14,32 @@ import {
 } from './advanced.js';
 
 applyTheme();
+
+// 只记录浏览器主动提供的一次性安装机会。不会在启动、验证或阅读中打断用户。
+let installEvent;
+let installed = false;
+function installState() {
+  if (installed || navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches) return 'standalone';
+  return installEvent ? 'ready' : 'browser';
+}
+window.addEventListener('beforeinstallprompt', event => {
+  if (typeof event.prompt !== 'function') return;
+  event.preventDefault();
+  installEvent = event;
+  window.dispatchEvent(new Event('jmw-install-change'));
+});
+window.addEventListener('appinstalled', () => {
+  installed = true;
+  installEvent = null;
+  window.dispatchEvent(new Event('jmw-install-change'));
+});
+async function promptInstall() {
+  if (installState() !== 'ready' || isLocalAppLocked() || accessGateOpen) return;
+  const event = installEvent;
+  installEvent = null;
+  await event.prompt();
+  return (await event.userChoice)?.outcome;
+}
 
 // 阅读器、下载管理与“我的”页面只在对应路由使用，按需加载以缩小首屏模块图。
 // import map 把它们解析到与当前入口同一版本的 `?v=<内容哈希>` URL。
@@ -216,7 +242,7 @@ const routes = [
   { re: /^\/logs\/?$/, view: lazyView(loadMaintenance, (mod, r, m, q, ctx) => mod.logsView(r, m, q, ctx)) },
   { re: /^\/extract\/?$/, view: lazyView(loadMaintenance, (mod, r, m, q, ctx) => mod.extractCodeView(r, m, q, ctx)) },
   { re: /^\/cache\/?$/, view: (r) => cacheView(r) },
-  { re: /^\/about\/?$/, view: lazyView(loadMaintenance, (mod, r, m, q, ctx) => mod.aboutView(r, m, q, ctx)) },
+  { re: /^\/about\/?$/, view: lazyView(loadMaintenance, (mod, r, m, q, ctx) => mod.aboutView(r, m, q, ctx, { installState, promptInstall })) },
   { re: /^\/settings\/?$/, view: lazyView(loadUser, (mod, r, _m, _q, ctx) => mod.settingsView(r, ctx)) },
 ];
 
@@ -235,6 +261,7 @@ let cancelScheduledScroll = null;
 let accessGateOpen = false;
 async function requireAccess(onSuccess) {
   accessGateOpen = true;
+  closeAllModals();
   // 401 是明确拒绝，不等同于离线。等待门禁模块期间停掉当前视图，避免在
   // 模块加载失败、切换 hash 或多个请求同时过期时继续展示历史/下载或发请求。
   rememberCurrentScroll();

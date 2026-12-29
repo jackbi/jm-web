@@ -2,6 +2,7 @@
 import { api, apiRequest } from './api.js';
 import { h, toast, errorBox, loadingBox, confirmDialog, pageTitle, isViewInactive } from './ui.js';
 import { icon } from './icons.js';
+import { shellCommand } from './offline.js';
 import { setting, updateSetting } from './store.js';
 
 function isAbort(error) { return error?.name === 'AbortError'; }
@@ -345,7 +346,55 @@ async function healthRequest(signal) {
   return data.ok ? '服务运行正常' : '服务状态异常';
 }
 
-export async function aboutView(root, m, q, ctx) {
+function deviceStatus(ctx, install) {
+  const launch = h('div', { class: 'hint', role: 'status' });
+  const installText = h('div', { class: 'hint', role: 'status' });
+  const button = h('button', { class: 'btn', type: 'button' }, '安装到设备');
+  const syncInstall = () => {
+    const state = install.installState();
+    button.hidden = state !== 'ready';
+    installText.textContent = state === 'standalone' ? '已安装到本机'
+      : state === 'ready' ? '添加快捷入口，独立窗口阅读。' : '如浏览器支持，可从菜单安装或添加到主屏幕。';
+  };
+  button.onclick = async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    let answer;
+    try { answer = await install.promptInstall(); } catch (_) { answer = 'failed'; }
+    if (isViewInactive(ctx)) return;
+    button.disabled = false; syncInstall();
+    if (install.installState() !== 'standalone' && answer === 'accepted') installText.textContent = '已请求安装，请在设备上确认。';
+    else if (answer === 'failed') installText.textContent = '未能安装，请从浏览器菜单重试。';
+  };
+  syncInstall();
+  window.addEventListener('jmw-install-change', syncInstall, { signal: ctx.signal });
+  const reload = h('button', { class: 'btn', hidden: true, onclick: () => {
+    if (!isViewInactive(ctx)) location.reload();
+  } }, '重新打开');
+  let seq = 0;
+  const checkShell = async () => {
+    const turn = ++seq;
+    try {
+      const { ready, fingerprint } = await shellCommand('SHELL_STATUS');
+      if (isViewInactive(ctx) || turn !== seq) return;
+      const active = document.querySelector('meta[name="jmw-shell"]')?.content;
+      const mismatch = !!(ready && active && fingerprint && active !== fingerprint);
+      reload.hidden = !mismatch;
+      launch.textContent = mismatch ? '本页和离线启动版本不同，可手动重新打开以同步。'
+        : ready ? '启动文件已就绪，作品需单独下载。' : '启动文件尚未准备好。';
+    } catch (_) {
+      if (!isViewInactive(ctx) && turn === seq) { reload.hidden = true; launch.textContent = '当前无法确认离线启动状态。'; }
+    }
+  };
+  navigator.serviceWorker?.addEventListener('controllerchange', checkShell, { signal: ctx.signal });
+  checkShell();
+  return h('section', { class: 'setting-group device-status' },
+    h('div', { class: 'setting-item ops-row' }, h('div', null, heading('应用安装'), installText), button),
+    h('div', { class: 'setting-item' }, heading('离线启动'), launch,
+      h('div', { class: 'setting-actions' }, reload, h('a', { class: 'btn', href: '#/cache' }, '管理存储'))));
+}
+
+export async function aboutView(root, m, q, ctx, install) {
   const health = h('p', { class: 'hint', role: 'status' }, '正在检查服务…');
   const version = heading('JM Web');
   const update = h('div', { class: 'setting-item update-state', role: 'status' }, '正在读取版本…');
@@ -356,6 +405,7 @@ export async function aboutView(root, m, q, ctx) {
       h('div', { class: 'setting-item ops-row' }, refresh,
         h('a', { class: 'btn ghost', href: '#/feedback' }, '反馈留言'))));
   root.append(page);
+  if (install) page.append(deviceStatus(ctx, install));
   // 一个探测慢或失败时，不阻塞另一个；可选的更新源也不代表本站健康状态。
   const check = healthRequest(ctx.signal).catch(() => '服务状态暂时无法确认').then(value => {
     if (!isViewInactive(ctx)) health.textContent = value;

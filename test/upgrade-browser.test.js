@@ -55,6 +55,9 @@ async function run(chromium, previousRoot) {
     await tab.goto(origin + '/#/search');
     await tab.waitForFunction(() => !!navigator.serviceWorker.controller);
     await tab.evaluate(seedLibrary);
+    await tab.goto(origin + '/#/offline/7/701');
+    await tab.waitForFunction(() => document.querySelector('.r-center')?.textContent === '2 / 3');
+    await tab.evaluate(() => { window.priorReader = document.querySelector('#reader'); });
     const shellNames = () => tab.evaluate(async () => (await caches.keys()).filter(n => n.startsWith('jmw-shell-')).sort());
     const previous = await shellNames();
     assert(previous.length);
@@ -81,6 +84,8 @@ async function run(chromium, previousRoot) {
     assert(previous.every(n => afterFailure.includes(n)), '失败的升级不得删除旧外壳');
     phase = 'new';
     assert.equal(await update(), 'activated');
+    assert(await tab.evaluate(() => window.priorReader && window.priorReader === document.querySelector('#reader')
+      && document.querySelector('.r-center')?.textContent === '2 / 3'), '激活新外壳不得重载阅读中的旧标签页');
     const current = await shellNames();
     assert(!current.some(name => previous.includes(name)), '完成激活才清理旧版本外壳');
     assert.equal(await tab.evaluate(() => caches.has('fixture-unrelated')), true);

@@ -221,6 +221,7 @@ export const api = {
   setApiHost: (apiHost, signal) => mutation('/config/api-host', { method: 'POST', body: JSON.stringify({ apiHost }), signal }, 'host'),
   auth: async (password) => {
     const value = await request('/auth', { method: 'POST', body: JSON.stringify({ password }) });
+    if (value?.ok !== true) throw new Error('访问验证结果未确认，请稍后再试');
     // 门禁验证成功即切换认证世代：验证前发出的旧请求迟到返回 needAuth 401
     // 时（requestEpoch 已过期）不再派发 jmw-access-required，gate 不会重开。
     // 同时清除验证前积累的未授权缓存状态。
