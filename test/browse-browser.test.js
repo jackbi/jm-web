@@ -217,7 +217,8 @@ async function checkBrowse({ state, origin, createTab }) {
   assert.equal(count('search'), searches, '返回第三页不应再请求前三页');
   assert.equal(count('comments'), comments, '未查看评论时不应查询');
   const field = tab.locator('.search-input-wrap input');
-  await tab.locator('.mobile-search').click();
+  assert.equal(await tab.locator('#topbar input:visible').count(), 1);
+  await field.click();
   assert.equal(await field.inputValue(), 'sea');
   assert.equal(await field.evaluate(el => document.activeElement === el), true);
   console.log('搜索三页往返、读取缓存、目录筛选通过，详情主区节点', albumElements);
@@ -293,15 +294,23 @@ async function checkBrowse({ state, origin, createTab }) {
 
   await open('favorites');
   const select = tab.locator('.favorite-card-check');
-  await select.first().waitFor();
+  await select.first().waitFor({ state: 'attached' });
   const favorites = count('favorites');
+  assert(await select.first().isHidden(), '浏览状态只显示详情链接');
+  await tab.locator('.favorite-search-toggle').click();
   const filter = tab.locator('.favorite-search-input');
   await filter.fill('未匹配的书');
   await tab.locator('.favorite-filter-empty').waitFor();
   await settle();
   assert.equal(count('favorites'), favorites);
   await filter.fill('');
+  await tab.locator('.favorite-search-toggle').click();
+  const cardTop = () => tab.locator('.comic-card-stack').first().evaluate(e => e.getBoundingClientRect().top);
+  const topBeforeManage = await cardTop();
+  await tab.locator('.favorite-manage').click();
   await select.first().check();
+  assert(Math.abs(await cardTop() - topBeforeManage) <= 1, '管理和多选不可改变卡片坐标');
+  assert(await tab.locator('.comic-card-stack a').first().evaluate(a => a.inert));
   await select.nth(1).check();
   assert.equal(await tab.locator('.comic-card input').count(), 0);
   assert.equal(await tab.locator('.comic-card-stack.is-selected').count(), 2);
@@ -313,8 +322,9 @@ async function checkBrowse({ state, origin, createTab }) {
   assert.equal(count('favorite'), 1, '中止后不能发送第二个切换请求');
   assert.equal(await tab.locator('.comic-card-stack.is-selected').count(), 1);
   await tab.locator('.navigation-update').click();
-  await select.first().waitFor();
+  await select.first().waitFor({ state: 'attached' });
   assert.equal(count('favorites'), favorites + 1);
+  await tab.locator('.favorite-manage').click();
   await select.first().check();
   await select.nth(1).check();
   await tab.locator('.favorite-selection-actions').getByText('取消收藏').click();
@@ -356,19 +366,19 @@ async function checkPaging({ createTab, origin, state }) {
 
   await tab.goto(origin + '/#/favorites');
   const select = tab.locator('.favorite-card-check');
-  await select.nth(19).waitFor();
+  await select.nth(19).waitFor({ state: 'attached' });
   const pages = count('favorites');
   await tab.locator('.favorite-filter-toggle').click();
   state.delay.favorites = 320;
   const load = tab.getByRole('button', { name: '加载全部', exact: true });
   await load.click();
   await tab.getByRole('button', { name: '停止加载' }).click();
-  await select.nth(39).waitFor();
+  await select.nth(39).waitFor({ state: 'attached' });
   await next.waitFor();
   assert.equal(count('favorites'), pages + 1);
   delete state.delay.favorites;
   await load.click();
-  await select.nth(59).waitFor();
+  await select.nth(59).waitFor({ state: 'attached' });
   await tab.getByRole('button', { name: '已加载全部' }).waitFor();
   await tab.locator('.favorite-search-input').fill('青川');
   assert.equal(await tab.locator('.comic-card-stack:visible').count(), 30);
@@ -376,6 +386,7 @@ async function checkPaging({ createTab, origin, state }) {
   assert.equal(await tab.locator('.comic-card-stack:visible').count(), 60);
   const writes = count('favorite');
   state.fail.favorite = 504;
+  await tab.locator('.favorite-manage').click();
   await select.first().check();
   await select.nth(1).check();
   await tab.locator('.favorite-selection-actions').getByText('取消收藏').click();
@@ -385,7 +396,7 @@ async function checkPaging({ createTab, origin, state }) {
   assert(await select.first().isDisabled(), '切换结果未知时必须刷新后再写入');
   delete state.fail.favorite;
   await tab.locator('.navigation-update').click();
-  await select.first().waitFor();
+  await select.first().waitFor({ state: 'attached' });
   assert(await select.first().isEnabled());
   assert.equal(await tab.locator('link[rel="modulepreload"][href*="reader.js"]').count(), 0);
   await tab.context().close();
@@ -412,8 +423,8 @@ async function checkNavigation({ createTab, origin, state }) {
   assert.equal(await tab.locator('#topbar input:visible').count(), 1);
   await active.fill('未提交的搜索词');
   await tab.setViewportSize({ width: 840, height: 740 });
-  await tab.locator('#main .search-input-wrap input').waitFor();
-  assert.equal(await tab.locator('#main .search-input-wrap input').inputValue(), '未提交的搜索词');
+  await active.waitFor();
+  assert.equal(await active.inputValue(), '未提交的搜索词');
   await tab.setViewportSize({ width: 900, height: 680 });
   await active.waitFor();
   assert.equal(await active.inputValue(), '未提交的搜索词');
@@ -639,6 +650,7 @@ async function checkAccess({ origin, state, createTab }) {
 async function checkControls({ origin, createTab }) {
   const tab = await createTab(812, 375);
   await tab.goto(origin + '/#/favorites');
+  await tab.locator('.favorite-manage').click();
   await tab.locator('.favorite-card-check').first().waitFor();
   assert(await tab.locator('.favorite-card-check').first().evaluate(el => +getComputedStyle(el).opacity > .9),
     '宽屏触摸设备不能依赖悬停才能看到选择框');
@@ -681,7 +693,7 @@ async function checkLayouts({ origin, createTab }) {
   const pages = [
     ['', '.swiper .slide.on'], ['category', '.category-grid'], ['category/list?c=cat1', '.search-page .grid a'],
     ['week', '.pager'], ['search', '.search-input-wrap'], ['search?q=sea', '.search-page .grid a'],
-    ['album/100', '.chapter-item.is-current'], ['favorites', '.favorite-card-check'], ['user', '.user-page'],
+    ['album/100', '.chapter-item.is-current'], ['favorites', '.comic-card-stack'], ['user', '.user-page'],
     ['settings', '.settings-page'], ['downloads', '.download-center'], ['local-history', '.history-page'],
     ['advanced', '.advanced-hub-page'], ['promote/list?id=3', '.grid a'], ['read/7091?aid=100', '.r-page-media img'],
   ];
@@ -694,7 +706,10 @@ async function checkLayouts({ origin, createTab }) {
       if (!hash && width === 390) await tab.addStyleTag({ content: ':root{--safe-top:47px;--safe-bottom:34px}' });
       if (!hash && width === 812) await tab.addStyleTag({ content: ':root{--safe-left:44px;--safe-right:44px;--safe-bottom:21px}' });
       await tab.locator(selector).first().waitFor();
-      if (hash === 'favorites') await tab.locator('.favorite-card-check').nth(8).check();
+      if (hash === 'favorites') {
+        await tab.locator('.favorite-manage').click();
+        await tab.locator('.favorite-card-check').nth(8).check();
+      }
       if (hash.startsWith('read/')) {
         await tab.locator('.r-fab').click();
         await tab.locator('.r-topbar [aria-label="打开章节目录"]').click();
@@ -725,7 +740,14 @@ async function checkLayouts({ origin, createTab }) {
         if (poster?.offsetWidth && document.querySelector('.swiper-controls').getBoundingClientRect().right
             > poster.getBoundingClientRect().left) bad.push('轮播控件遮挡海报');
         if (document.querySelector('.album-read')?.offsetHeight > 48) bad.push('阅读按钮换行');
-        if (innerHeight <= 380 && document.querySelector('.favorite-selection-bar')?.offsetHeight > 62) bad.push('横屏多选栏过高');
+        const bar = document.querySelector('.favorite-selection-bar:not([hidden])');
+        if (bar && innerHeight <= 380) {
+          const bottom = parseFloat(getComputedStyle(bar).getPropertyValue('--safe-bottom')) || 0;
+          if (bar.offsetHeight - bottom > 62) bad.push('横屏多选栏过高');
+          const button = bar.querySelector('.favorite-select-visible');
+          const bounds = button.getBoundingClientRect();
+          if (bounds.bottom > innerHeight - bottom + 1 || bounds.height < 44) bad.push('横屏操作区遮挡或触控尺寸不足');
+        }
         if (location.hash === '#/search' && matchMedia('(pointer:coarse)').matches
             && document.activeElement.matches('input, textarea')) bad.push('手机自动拉起键盘');
         return bad;

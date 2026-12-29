@@ -1,5 +1,6 @@
 // UI 工具：元素构建、Toast、通用组件（封面卡片、分页、错误态）
 import { icon } from './icons.js';
+import { setting, updateSetting } from './store.js';
 
 /**
  * 路由层错误文案：只呈现稳定提示，不把内部堆栈、文件路径或第三方响应
@@ -325,6 +326,69 @@ export function installImageRetry(image, source, options = {}) {
   return dispose;
 }
 
+/** 书架只组合入口。收藏属于当前账号/会话，历史和离线仍使用各自的来源与路由。 */
+export function libraryHeader(page, ctx, section, { title, actions, history = 'local' } = {}) {
+  page.classList.add('library-page');
+  const header = h('header', { class: 'library-heading' },
+    title || h('h1', null, '书架'), actions || null);
+  const nav = h('nav', { class: 'library-nav', 'aria-label': '书架' },
+    [['favorites', '收藏'], ['history', '历史'], ['downloads', '离线']].map(([key, label]) => {
+      const href = key === 'history' ? '#/' + history + '-history' : '#/' + key;
+      return h('a', { href, 'aria-current': key === section ? 'page' : null }, label);
+    }));
+  page.append(ctx?.header ? ctx.header(header) : header, nav);
+  if (section === 'history') {
+    page.append(h('nav', { class: 'history-source', 'aria-label': '历史来源' },
+      [['local', '本机历史'], ['watch', '账号历史']].map(([key, label]) =>
+        h('a', { href: '#/' + key + '-history', 'aria-current': history === key ? 'page' : null }, label))));
+  }
+  return nav;
+}
+
+/** 只切换排版，保留原 DOM、已载分页、封面队列和独立的网格列数偏好。 */
+export function bookViewButton(page, scope) {
+  const modes = () => new Set(Array.isArray(setting.bookListViews) ? setting.bookListViews : []);
+  let rows = modes().has(scope);
+  const button = h('button', { class: 'icon-btn book-layout', type: 'button', onclick: () => {
+    rows = !rows;
+    paint();
+    const views = modes();
+    if (rows) views.add(scope); else views.delete(scope);
+    try { updateSetting({ bookListViews: [...views] }); }
+    catch (_) { toast('本页布局已切换，未能保存偏好'); }
+  } });
+  function paint() {
+    page.classList.toggle('book-rows', rows);
+    button.title = rows ? '切换为封面网格' : '切换为完整标题列表';
+    button.setAttribute('aria-label', button.title);
+    button.replaceChildren(icon(rows ? 'layout-grid' : 'list', 19));
+  }
+  paint();
+  return button;
+}
+
+/** 入口始终显示当前值；面板中的导航项仍然是可开新标签页的链接。 */
+export function choiceButton(label, choices, current, { href, onChange, className = '' } = {}) {
+  const value = choices.find(([key]) => key === current)?.[1] || choices[0]?.[1] || label;
+  return h('button', {
+    class: 'tool-action ' + className, type: 'button', 'aria-haspopup': 'dialog',
+    'aria-label': label + '：' + value,
+    onclick: event => {
+      const rows = choices.map(([key, name]) => h(href ? 'a' : 'button', {
+        class: 'choice-row', 'aria-current': key === current ? 'true' : null,
+        ...(href ? { href: href(key), onclick: e => {
+          if (!e.button && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) dialog.close();
+        } } : { type: 'button', onclick: () => {
+          dialog.close();
+          if (key !== current) onChange(key);
+        } }),
+      }, h('span', null, name), key === current && icon('check', 18)));
+      const dialog = openModal({ title: label, className: 'choice-sheet', body: rows, trigger: event.currentTarget,
+        initialFocus: rows[choices.findIndex(([key]) => key === current)] || rows[0] });
+    },
+  }, h('span', null, value), icon('chevron-down', 15));
+}
+
 /** 封面卡片（3:4 封面 + 两行标题） */
 export function comicCard(item) {
   item = item && typeof item === 'object' ? item : {};
@@ -340,7 +404,6 @@ export function comicCard(item) {
   });
   const cover = h('div', { class: 'cover' }, image);
   installImageRetry(image, imgSrcOf(item), { lazy: true });
-  if (category) cover.append(h('span', { class: 'card-badge' }, category));
   // 使用原生链接而不是仅绑定 click 的 div：这样浏览器的“在新标签页打开”、
   // Ctrl/⌘+Click、中键和长按菜单都能正常工作，同时单击仍由 hash 路由接管。
   const card = h('a', {
@@ -349,12 +412,14 @@ export function comicCard(item) {
     ...(category ? { 'data-kind': category } : {}),
     ...(canOpen ? { 'aria-label': `查看${name === '未知' ? '漫画' : name}详情` } : { 'aria-disabled': 'true', tabindex: '-1' }),
   });
-  const authorText = text(item.author) ? text(item.author).split(/[、,，\/]/)[0] || '' : '';
+  const author = Array.isArray(item.author) ? item.author[0] : item.author;
+  const authorText = text(author).split(/[、,，\/]/)[0];
+  const meta = [...new Set([category, authorText].filter(Boolean))].join(' · ');
   card.append(
     cover,
     h('div', { class: 'card-copy' },
-      h('div', { class: 'name' }, name),
-      h('div', { class: 'card-meta' }, authorText || category || '漫画'),
+      h('div', { class: 'name', title: name }, name),
+      h('div', { class: 'card-meta' }, meta || '漫画'),
     ),
   );
   return card;
@@ -652,7 +717,8 @@ export function openModal(options = {}) {
     className = '',
   } = options;
   const titleId = `jmw-modal-title-${++modalSeq}`;
-  const priorActive = typeof document !== 'undefined' ? document.activeElement : null;
+  // Safari 鼠标或触摸点击按钮时不一定把它设为 activeElement。
+  const priorActive = options.trigger || (typeof document !== 'undefined' ? document.activeElement : null);
   let closed = false;
 
   const closeBtn = h('button', {
@@ -688,10 +754,12 @@ export function openModal(options = {}) {
     if (typeof panel.querySelectorAll !== 'function') return [];
     return [...panel.querySelectorAll(
       'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    )].filter((node) => !node.hidden && node.getAttribute?.('aria-hidden') !== 'true');
+    )].filter((node) => !node.hidden && node.getAttribute?.('aria-hidden') !== 'true'
+      && !node.closest?.('[hidden],[inert]') && (!node.getClientRects || node.getClientRects().length));
   }
 
   function onKeyDown(event) {
+    if ([...openModals].at(-1) !== close || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();

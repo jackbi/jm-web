@@ -4,7 +4,7 @@ import {
 } from './api.js';
 import {
   h, toast, comicCard, comicSkeletons, infiniteList, installPullToRefresh, errorBox, loadingBox,
-  installImageRetry, shouldAutoFocusEditable, promptDialog, subpageBackLink,
+  installImageRetry, shouldAutoFocusEditable, confirmDialog, openModal, choiceButton, bookViewButton, subpageBackLink,
 } from './ui.js';
 import { setting, getLocalHistory, getSearchHistory, addSearchHistory, clearSearchHistory } from './store.js';
 import { icon } from './icons.js';
@@ -535,7 +535,7 @@ const CATEGORY_ORDERS = [
 
 // 返回搜索/分类/推荐列表时，直接重放同一个历史条目的连续分页，不串行回源。
 // 仅保留卡片展示字段，沿用 navigationState 的内存、认证世代和淘汰上限。
-function browseList(ctx, filters, load) {
+function browseList(ctx, filters, load, { count, empty } = {}) {
   const key = 'browse:' + ctx?.entryId;
   const query = JSON.stringify([filters, setting.blockedTagList]);
   const token = navigationState.token();
@@ -545,7 +545,9 @@ function browseList(ctx, filters, load) {
   let changed = false;
   const seen = new Set();
   let autoLoad = true;
-  function renderPage({ items, hasMore }) {
+  let filtered = false;
+  function renderPage({ items, hasMore, excluded }) {
+    filtered = !!excluded;
     const visible = items.filter((item) => {
       const id = String(item?.id ?? item?.aid ?? item?.AID ?? '');
       if (!/^\d+$/.test(id)) return false;
@@ -555,6 +557,7 @@ function browseList(ctx, filters, load) {
     });
     // 上游可能重复末页，或整页被本地排除。不能由空哨兵无限请求，
     // 也不能据此断定后面没有结果；保留手动继续按钮。
+    if (count) count.textContent = (hasMore ? '已载 ' : '') + seen.size + ' 部';
     autoLoad = visible.length > 0;
     return { items: visible.map(comicCard), hasMore };
   }
@@ -571,11 +574,17 @@ function browseList(ctx, filters, load) {
         id: item.id ?? item.aid ?? item.AID, name: item.name, author: item.author,
         image: imgSrc(item), category: item.category_sub?.title || item.category?.title || item.category,
       }));
-      pages.push({ items, hasMore: result.hasMore });
+      pages.push({ items, hasMore: result.hasMore, excluded: result.excluded });
       changed = true;
     }
     return renderPage(result);
-  }, { initialPages: () => pages.map(renderPage), autoLoad: () => autoLoad });
+  }, {
+    initialPages: () => pages.map(renderPage),
+    autoLoad: () => autoLoad,
+    empty: () => empty?.(filtered) || (filtered
+      ? h('div', { class: 'empty grid-empty' }, '本页内容已被屏蔽', h('a', { class: 'btn', href: '#/blocked-tags' }, '查看设置'))
+      : null),
+  });
   return {
     root: list.root,
     destroy() {
@@ -591,12 +600,12 @@ export function searchView(root, params, ctx, desktopSlot) {
   const rawQuery = params.get('q') || '';
   const parsedQuery = parseSearchSyntax(rawQuery);
   const q = searchContentWithoutExcludedTags(rawQuery);
-  const o = params.get('o') || 'mr';
+  let o = params.get('o') || 'mr';
   let excludedTags = normalizeTags([
     ...parsedQuery.excludes,
     ...deserializeExcludedTags(params.get('exclude')),
   ]);
-  const page = h('div', { class: 'page search-page' });
+  const page = h('div', { class: 'page search-page search-results' });
   // 手机端进入/恢复空搜索页时不由脚本打开编辑会话，避免 iOS WebKit
   // 持续显示“粘贴”菜单；用户主动点输入框后仍可正常输入。
   let autoFocusPending = (!ctx || ctx.navigationType !== 'history') && shouldAutoFocusEditable();
@@ -614,46 +623,67 @@ export function searchView(root, params, ctx, desktopSlot) {
   const filters = h('div');
   page.append(searchBar, filters);
   root.append(page);
-  // 全站只露出一个搜索框；宽屏使用顶栏同一位置。跨断点移动原表单，
-  // 不复制草稿、选区或排序与排除条件，也不额外发起一次查询。
-  if (desktopSlot && typeof window.matchMedia === 'function') {
-    const desktop = window.matchMedia('(min-width: 900px)');
-    const position = () => {
-      if (desktop.matches) desktopSlot.append(searchBar);
-      else if (searchBar.parentNode !== page) page.prepend(searchBar);
-    };
-    position();
-    if (desktop.addEventListener) desktop.addEventListener('change', position);
-    else desktop.addListener(position);
-    ctx.signal.addEventListener('abort', () => {
-      if (desktop.removeEventListener) desktop.removeEventListener('change', position);
-      else desktop.removeListener(position);
-      searchBar.remove();
-    }, { once: true });
+  // 同一个表单常驻顶栏。触屏旋转、跨断点、切换条件都不重建输入框或丢失中文组合状态。
+  const draftKey = 'search-draft:' + ctx?.entryId;
+  const draftToken = navigationState.token();
+  const draft = ctx?.restoreScroll && !setting.hideRecent ? navigationState.get(draftKey, 300_000)?.value : null;
+  const input = searchBar.searchInput;
+  if (draft && draft.q === q) {
+    input.value = draft.value;
+    input.dispatchEvent(new Event('input'));
+    input.setSelectionRange(draft.start, draft.end);
+    if (!q) excludedTags = normalizeTags(draft.tags);
+  }
+  if (desktopSlot) desktopSlot.append(searchBar);
+  ctx?.signal?.addEventListener('abort', () => {
+    if (!setting.hideRecent && ctx?.entryId != null && input.value.length <= 2048) {
+      navigationState.save(draftKey, {
+        q, value: input.value, start: input.selectionStart, end: input.selectionEnd, tags: excludedTags,
+      }, { token: draftToken });
+    }
+    searchBar.remove();
+  }, { once: true });
+
+  const changeExclusions = tags => {
+    if (isInactive(ctx)) return;
+    excludedTags = tags;
+    if (q) {
+      replaceCurrentRouteHash(searchHref(q, o, tags));
+      renderResults();
+    } else renderLanding();
+    filters.querySelector('.search-exclude-toggle')?.focus({ preventScroll: true });
+  };
+  function renderLanding() {
+    if (autoFocusPending) {
+      autoFocusPending = false;
+      requestAnimationFrame(() => {
+        if (searchBar.isConnected && !ctx?.signal?.aborted) searchBar.searchInput?.focus({ preventScroll: true });
+      });
+    }
+    const editor = searchExclusions(excludedTags, changeExclusions);
+    filters.replaceChildren(
+      h('div', { class: 'tool-line' }, h('h1', { class: 'search-heading' }, '找作品'), editor.button),
+      editor.tags,
+    );
+    const hist = setting.hideRecent ? [] : getSearchHistory();
+    if (hist.length) {
+      const clear = async () => {
+        if (!await confirmDialog({ title: '清空最近搜索？', message: '仅删除这台设备上的搜索记录。', danger: true })) return;
+        if (isInactive(ctx)) return;
+        clearSearchHistory();
+        renderLanding();
+      };
+      filters.append(sectionHeading('最近搜索'),
+        h('div', { class: 'history-tags' }, hist.map(t =>
+          h('a', { class: 'chip', href: searchHref(t, 'mr', excludedTags) }, t))));
+      filters.querySelector('.section-title').append(h('button', { class: 'more', type: 'button', onclick: clear }, icon('trash-2', 16), '清空'));
+    }
+    filters.append(h('div', { class: 'search-paths' }, [
+      ['#/category', 'layout-grid', '浏览分类'], ['#/week', 'calendar-days', '每周必看'], ['#/popular', 'chart', '本站人气'],
+    ].map(([href, symbol, text]) => h('a', { href }, icon(symbol, 21), text))),
+    h('div', { class: 'hint search-tips' }, '支持作者、编号、+标签 和 -排除标签'));
   }
   if (!q) {
-    const renderLanding = () => {
-      if (autoFocusPending) {
-        autoFocusPending = false;
-        requestAnimationFrame(() => {
-          if (searchBar.isConnected && !ctx?.signal?.aborted) searchBar.searchInput?.focus({ preventScroll: true });
-        });
-      }
-      filters.replaceChildren(buildSearchExclusionEditor(excludedTags, (tags) => {
-        if (isInactive(ctx)) return;
-        excludedTags = tags;
-        renderLanding();
-      }));
-      const hist = getSearchHistory();
-      if (!hist.length) return;
-      const clear = () => { clearSearchHistory(); renderLanding(); };
-      filters.append(h('div', { class: 'section-title' },
-        '搜索历史',
-        h('button', { class: 'more', type: 'button', style: 'border:0;background:none;padding:0;cursor:pointer', onclick: clear }, '清空')));
-      const tags = h('div', { class: 'history-tags' });
-      hist.forEach((t) => tags.append(h('a', { class: 'chip', href: searchHref(t, 'mr', excludedTags) }, t)));
-      filters.append(tags);
-    };
     renderLanding();
     return;
   }
@@ -678,29 +708,37 @@ export function searchView(root, params, ctx, desktopSlot) {
       if (signal.aborted || isInactive(ctx)) return { items: [], hasMore: false };
       if (blocked) toast('该漫画命中排除标签，已隐藏');
       else replaceRouteHash(`#/album/${data.redirect_aid}`);
-      return { items: [], hasMore: false, cacheable: false };
+      return { items: [], hasMore: false, excluded: blocked, cacheable: false };
     }
-    const source = data.content || [];
+    const source = Array.isArray(data.content) ? data.content : [];
+    const items = filterComics(source, allExcludedTags);
     return {
-      items: filterComics(source, allExcludedTags),
+      items, excluded: source.length > 0 && !items.length,
       hasMore: source.length >= 20,
     };
   };
+  const layout = bookViewButton(page, 'search');
   const renderResults = () => {
     list?.destroy();
-    const editor = buildSearchExclusionEditor(excludedTags, (tags) => {
-      if (isInactive(ctx)) return;
-      excludedTags = tags;
-      replaceCurrentRouteHash(searchHref(q, o, tags));
+    const editor = searchExclusions(excludedTags, changeExclusions);
+    const order = choiceButton('排序', ORDERS, o, { onChange: next => {
+      o = next;
+      replaceCurrentRouteHash(searchHref(q, o, excludedTags));
       renderResults();
+      filters.querySelector('.search-sort')?.focus({ preventScroll: true });
+    }, className: 'search-sort' });
+    const count = h('span', { class: 'result-count', role: 'status' });
+    list = browseList(ctx, ['search', q, o, excludedTags], fetchPage, {
+      count,
+      empty: filtered => h('div', { class: 'empty grid-empty' }, icon('search', 36),
+        h('strong', null, filtered ? '这一页的作品已被过滤' : '没有找到匹配作品'),
+        excludedTags.length ? h('button', { class: 'btn', type: 'button', onclick: () => changeExclusions([]) }, '清除本次排除')
+          : filtered ? h('a', { class: 'btn', href: '#/blocked-tags' }, '查看屏蔽设置')
+            : h('a', { class: 'btn', href: '#/category' }, '去分类看看')),
     });
-    const chips = h('div', { class: 'chips' },
-      ORDERS.map(([val, label]) =>
-        h('a', { class: 'chip' + (val === o ? ' active' : ''), href: searchHref(q, val, excludedTags) }, label)));
-    const count = h('div', { class: 'result-count' }, `“${q}” 的搜索结果`,
-      excludedTags.length ? ` · 已排除 ${excludedTags.length} 个标签` : '');
-    list = browseList(ctx, ['search', q, o, excludedTags], fetchPage);
-    filters.replaceChildren(editor, chips, count, list.root);
+    filters.replaceChildren(
+      h('div', { class: 'tool-line result-tools' }, order, editor.button, count, layout),
+      editor.tags, list.root);
   };
   renderResults();
   return () => list.destroy();
@@ -713,7 +751,7 @@ function buildSearchBar(value, onSubmit) {
   }, icon('x', 16));
   const input = h('input', {
     class: 'input', 'aria-label': '搜索漫画、作者、标签或编号', enterkeyhint: 'search',
-    placeholder: '搜索漫画 / 作者 / 标签 / ID，可用 -标签 排除',
+    placeholder: '搜索漫画、作者或编号',
     value,
     oninput: () => { clearBtn.hidden = !input.value; },
     onkeydown: (event) => {
@@ -728,7 +766,13 @@ function buildSearchBar(value, onSubmit) {
     clearBtn.hidden = true;
     input.focus();
   });
-  const form = h('form', { class: 'search-form', onsubmit: (e) => { e.preventDefault(); onSubmit(input.value.trim()); } },
+  let composing = false;
+  input.addEventListener('compositionstart', () => { composing = true; });
+  input.addEventListener('compositionend', () => { composing = false; });
+  const form = h('form', { class: 'search-form', role: 'search', onsubmit: e => {
+    e.preventDefault();
+    if (!composing && input.value.trim()) onSubmit(input.value.trim());
+  } },
     h('div', { class: 'search-input-wrap' }, input, clearBtn),
     h('button', { class: 'btn primary', type: 'submit' }, '搜索'));
   const bar = h('div', { class: 'search-bar' }, form);
@@ -742,57 +786,59 @@ function searchHref(q, order, excludedTags) {
     + (encodedExcluded ? `&exclude=${encodeURIComponent(encodedExcluded)}` : '');
 }
 
-function buildSearchExclusionEditor(excludedTags, onChange) {
-  const tags = normalizeTags(excludedTags);
-  const wrap = h('div', { class: 'card search-exclude-card' });
-  const head = h('div', { class: 'search-exclude-head' },
-    h('strong', { class: 'search-exclude-title' }, '排除标签'),
-    h('button', {
-      class: 'btn sm', type: 'button',
-      onclick: async () => {
-        const value = await promptDialog({
-          title: '添加排除标签',
-          message: '支持一次输入多个标签（空格或逗号分隔）。',
-          placeholder: '例如：重口、NTR',
-          confirmText: '添加',
-        });
-        if (value != null && value.trim()) onChange(normalizeTags([...tags, ...value.split(/[\s,，、/|]+/)]));
-      },
-    }, icon('plus', 14), '添加'),
-    tags.length ? h('button', {
-      class: 'btn sm', type: 'button',
-      onclick: () => onChange([]),
-    }, '清空') : null,
-  );
-  wrap.append(head);
-  if (tags.length) {
-    const selected = h('div', { class: 'chips', style: 'margin-top:9px;flex-wrap:wrap' });
-    tags.forEach((tag) => selected.append(h('button', {
-      class: 'chip active', type: 'button', title: `移除 ${tag}`,
-      onclick: () => onChange(tags.filter((item) => item.toLocaleLowerCase() !== tag.toLocaleLowerCase())),
-    }, tag, icon('x', 13))));
-    wrap.append(selected);
-  }
-  const templates = (setting.blockedTagTemplateList || [])
-    .map((template, index) => ({
-      name: String(template?.name || `排除模板 ${index + 1}`),
-      tags: normalizeTags(template?.tagList || template?.tags || []),
-    }))
-    .filter((template) => template.tags.length);
-  if (templates.length) {
-    const row = h('div', { class: 'chips', style: 'margin-top:8px' },
-      h('span', { style: 'font-size:12px;color:var(--text-2);padding:7px 2px' }, '模板'));
-    templates.forEach((template) => row.append(h('button', {
-      class: 'chip', type: 'button', title: template.tags.join('、'),
-      onclick: () => onChange(normalizeTags([...tags, ...template.tags])),
-    }, template.name)));
-    wrap.append(row);
-  }
-  const globalBlocked = normalizeTags(setting.blockedTagList || []);
-  if (globalBlocked.length) wrap.append(h('div', {
-    style: 'font-size:11.5px;color:var(--text-2);margin-top:7px',
-  }, `另有 ${globalBlocked.length} 个全局屏蔽标签始终生效`));
-  return wrap;
+function searchExclusions(active, onChange) {
+  const removeTag = (tags, value) => tags.filter(item => item !== value);
+  const chips = (tags, remove) => tags.map(value => h('button', {
+    class: 'chip active', type: 'button', 'aria-label': '移除排除标签 ' + value, title: '移除 ' + value,
+    onclick: () => remove(value),
+  }, value, icon('x', 14)));
+  const global = normalizeTags(setting.blockedTagList);
+  const edit = event => {
+    let draft = active.slice();
+    const input = h('input', { class: 'input', 'aria-label': '添加排除标签', placeholder: '空格或逗号分隔', enterkeyhint: 'done' });
+    const selected = h('div', { class: 'history-tags' });
+    const show = () => selected.replaceChildren(...chips(draft, value => {
+      draft = removeTag(draft, value);
+      show();
+    }));
+    const add = () => {
+      draft = normalizeTags([...draft, ...input.value.split(/[\s,，、/|]+/)]);
+      input.value = '';
+      show();
+    };
+    const form = h('form', { class: 'search-exclude-head', onsubmit: event => { event.preventDefault(); add(); } },
+      input, h('button', { class: 'btn', type: 'submit' }, '添加'));
+    show();
+    const templates = (Array.isArray(setting.blockedTagTemplateList) ? setting.blockedTagTemplateList : [])
+      .map((template, index) => ({
+        name: String(template?.name || '排除模板 ' + (index + 1)),
+        tags: normalizeTags(template?.tagList || template?.tags),
+      })).filter(template => template.tags.length);
+    const apply = h('button', { type: 'button', class: 'btn primary', onclick: () => {
+      add();
+      dialog.close();
+      if (serializeExcludedTags(active) !== serializeExcludedTags(draft)) onChange(draft);
+    } }, '应用');
+    const dialog = openModal({
+      title: '排除标签', initialFocus: input, trigger: event.currentTarget,
+      body: h('div', { class: 'search-exclude-card' }, form, selected,
+        templates.length ? h('div', { class: 'history-tags' }, templates.map(template => h('button', {
+          class: 'chip', type: 'button', title: template.tags.join('、'),
+          onclick: () => { draft = normalizeTags([...draft, ...template.tags]); show(); },
+        }, template.name))) : null,
+        global.length ? h('a', { class: 'tool-action', href: '#/blocked-tags' }, '全局屏蔽 ' + global.length + ' 项', icon('chevron-right', 15)) : null),
+      actions: [h('button', { class: 'btn ghost', type: 'button', onclick: () => {
+        input.value = ''; draft = []; show();
+      } }, '清空'), apply],
+    });
+  };
+  const button = h('button', {
+    class: 'tool-action search-exclude-toggle' + (active.length ? ' active' : ''),
+    type: 'button', 'aria-haspopup': 'dialog', onclick: edit,
+  }, icon('sliders', 17), active.length ? '排除 ' + active.length : '排除标签');
+  const tags = h('div', { class: 'chips search-exclusions', 'aria-label': '已排除' },
+    chips(active, value => onChange(removeTag(active, value))));
+  return { button, tags };
 }
 
 /* ============================== 分类 ============================== */

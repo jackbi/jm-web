@@ -2,7 +2,7 @@
 import { api, imgSrc, commentAvatarSrc, commentContentText, commentPageHasMore, navigationState } from './api.js';
 import {
   h, toast, comicCard, infiniteList, installPullToRefresh, errorBox, loadingBox, installImageRetry,
-  confirmDialog, promptDialog, subpageBackLink,
+  confirmDialog, promptDialog, subpageBackLink, openModal, libraryHeader, choiceButton, bookViewButton,
 } from './ui.js';
 import {
   setting, updateSetting, getLocalHistory, clearLocalHistory, removeLocalHistory,
@@ -755,18 +755,26 @@ export function favoritesView(root, params, ctx) {
   const cancelBackground = () => backgroundController.abort();
   ctx?.signal?.addEventListener('abort', cancelBackground, { once: true });
   const page = h('div', { class: 'page collect-page' });
+  const progress = new Map();
+  if (!setting.hideRecent) {
+    for (const rec of getLocalHistory()) {
+      if (rec.aid && !progress.has(String(rec.aid))) progress.set(String(rec.aid), rec);
+    }
+  }
   let batch = null;
   let loadingAll = null;
   let paused = false;
   let selectionStale = false;
   let filtering = false;
+  let emptySourcePage = false;
+  let allLoaded = false;
   const updateNotice = h('button', {
     class: 'btn block navigation-update', type: 'button', hidden: true, 'aria-live': 'polite',
     onclick: () => { if (ctx?.refresh) ctx.refresh(); else list?.refresh(); },
   }, '收藏有更新，点击刷新');
   const scopeText = h('span', null, '正在确认收藏同步状态…');
   const scopeHint = h('div', { class: 'favorite-sync hint' }, icon('cloud', 14), scopeText);
-  const folderWrap = h('nav', { class: 'chips favorite-folders', 'aria-label': '收藏夹' });
+  const folderWrap = h('nav', { class: 'favorite-folders', 'aria-label': '收藏夹' });
   const localSearch = h('input', {
     class: 'favorite-search-input', type: 'search', placeholder: '搜索名称、作者或标签',
     'aria-label': '搜索收藏',
@@ -775,19 +783,25 @@ export function favoritesView(root, params, ctx) {
     class: 'favorite-search-clear', type: 'button', 'aria-label': '清除搜索', hidden: true,
     onclick: () => { localSearch.value = ''; clearSearch.hidden = true; filterCards(); localSearch.focus(); },
   }, icon('x', 15));
-  const searchBox = h('label', { class: 'favorite-search' }, icon('search', 17), localSearch, clearSearch);
+  const searchBox = h('div', { class: 'favorite-search' }, icon('search', 17), localSearch, clearSearch);
   const filterPanel = h('section', { class: 'favorite-filter-panel', hidden: true, 'aria-label': '高级筛选' });
   const filterToggle = h('button', {
-    class: 'btn favorite-filter-toggle', type: 'button', 'aria-expanded': 'false',
+    class: 'icon-btn favorite-filter-toggle', type: 'button', 'aria-expanded': 'false', 'aria-label': '筛选收藏',
     onclick: () => {
       const expanded = filterToggle.getAttribute('aria-expanded') !== 'true';
       filterToggle.setAttribute('aria-expanded', String(expanded));
       filterPanel.hidden = !expanded;
       filterToggle.classList.toggle('active', expanded);
-      if (expanded) renderFacets();
+      if (expanded) { toggleSearch(true); renderFacets(); }
+      else if (loadingAll) {
+        loadingAll = null;
+        paused = true;
+        saveSnapshot();
+        list.resume();
+      }
     },
-  }, icon('filter', 16), h('span', null, '筛选'), icon('chevron-down', 14));
-  const manageBar = h('div', { class: 'favorite-manage' });
+  }, icon('sliders', 18));
+  const manageBar = h('div', { class: 'favorite-folder-actions' });
   const selectionBar = h('div', { class: 'favorite-selection-bar', role: 'status', 'aria-live': 'polite', hidden: true });
   const libraryMeta = h('span', { class: 'favorite-library-meta' }, '正在加载收藏…');
   const filterEmpty = h('div', { class: 'favorite-filter-empty', hidden: true },
@@ -815,45 +829,114 @@ export function favoritesView(root, params, ctx) {
     filterToggle.classList.toggle('active', !!savedState.expanded);
   }
 
-  const orderSwitch = h('div', { class: 'favorite-order', role: 'group', 'aria-label': '收藏排序' },
-    FAV_ORDERS.map(([v, l]) => h('a', {
-      class: v === o ? 'active' : '', href: `#/favorites?o=${v}&folder=${encodeURIComponent(folderId)}`,
-      'aria-current': v === o ? 'page' : null,
-    }, l)));
-  page.append(
-    h('header', { class: 'favorite-header' }, h('h1', null, '我的收藏'), manageBar),
-    h('section', { class: 'favorite-workbench', 'aria-label': '收藏管理' },
-      h('div', { class: 'favorite-folder-row' },
-        h('div', { class: 'favorite-section-label' }, icon('folder', 15), h('span', null, '收藏夹')),
-        folderWrap),
-      scopeHint,
-      h('div', { class: 'favorite-toolbar' }, searchBox, orderSwitch, filterToggle),
-      filterPanel),
-    selectionBar,
-    h('div', { class: 'favorite-library-head' },
-      h('div', null, h('h2', null, '全部作品'), libraryMeta),
-      h('button', {
-        class: 'favorite-select-visible', type: 'button',
-        onclick: () => {
-          if (batch || selectionStale) return;
-          const visibleCards = [...cards.values()].filter((card) => !card.hidden);
-          const shouldSelect = visibleCards.some((card) => !selected.has(card.dataset.favoriteId));
-          visibleCards.forEach((card) => {
-            const id = card.dataset.favoriteId;
-            const box = card.querySelector('input[data-select]');
-            if (!id || !box) return;
-            box.checked = shouldSelect;
-            card.classList.toggle('is-selected', shouldSelect);
-            if (shouldSelect) selected.add(id); else selected.delete(id);
-          });
-          updateSelectionBar();
-        },
-      }, icon('check-square', 15), '选择当前'),
-    ),
-    filterEmpty,
-    updateNotice,
-  );
+  let managing = false;
+  const headerTitle = h('h1', { 'aria-live': 'polite' }, '书架');
+  const mode = h('button', {
+    class: 'favorite-manage tool-action', type: 'button', 'aria-pressed': 'false', disabled: true,
+    onclick: () => setManaging(!managing),
+  }, '管理');
+  const searchToggle = h('button', {
+    class: 'favorite-search-toggle icon-btn', type: 'button', 'aria-label': '查找收藏',
+    onclick: () => {
+      if (managing) return;
+      toggleSearch(searchBox.hidden);
+      if (!searchBox.hidden) localSearch.focus();
+    },
+  }, icon('search', 20));
+  const libraryNav = libraryHeader(page, ctx, 'favorites', {
+    title: headerTitle, actions: h('div', { class: 'library-actions' }, searchToggle, mode),
+  });
+
+  const layout = bookViewButton(page, 'favorites');
+  const orderSwitch = choiceButton('收藏排序', FAV_ORDERS, o, {
+    className: 'favorite-order', href: key => '#/favorites?o=' + key + '&folder=' + encodeURIComponent(folderId),
+  });
+  const folderTitle = h('span', null, '全部');
+  const folderPanel = h('div', { class: 'favorite-folder-panel' }, folderWrap, scopeHint, manageBar);
+  const folderStore = h('div', { hidden: true }, folderPanel);
+  let folderDialog;
+  const folderButton = h('button', {
+    class: 'tool-action favorite-folder-button', type: 'button', 'aria-haspopup': 'dialog',
+    onclick: () => {
+      if (managing || inactive() || folderDialog) return;
+      folderDialog = openModal({
+        title: '收藏夹', body: folderPanel, className: 'choice-sheet', trigger: folderButton,
+        onClose: () => { folderDialog = null; folderStore.append(folderPanel); },
+      });
+    },
+  }, icon('folder', 17), folderTitle, icon('chevron-down', 14));
+  const selectVisible = h('button', {
+    class: 'favorite-select-visible tool-action', type: 'button',
+    onclick: () => {
+      if (batch || !managing || selectionStale) return;
+      const visible = [...cards.values()].filter(card => !card.hidden && card.dataset.favoriteId);
+      const shouldSelect = visible.some(card => !selected.has(card.dataset.favoriteId));
+      visible.forEach(card => {
+        if (shouldSelect) selected.add(card.dataset.favoriteId); else selected.delete(card.dataset.favoriteId);
+      });
+      updateSelectionBar();
+    },
+  }, '选择当前');
+  const toolbar = h('div', { class: 'tool-line favorite-toolbar' },
+    folderButton, orderSwitch, filterToggle, layout);
+  const details = h('div', { class: 'favorite-details' }, searchBox, libraryMeta, filterPanel);
+  page.append(toolbar, folderStore, details, selectionBar, filterEmpty, updateNotice);
   root.append(page);
+  toggleSearch(!!savedState?.searchOpen || !!localSearch.value || !filterPanel.hidden);
+
+  function toggleSearch(show) {
+    searchBox.hidden = !show;
+    if (!show) {
+      filterPanel.hidden = true;
+      filterToggle.setAttribute('aria-expanded', 'false');
+      if (loadingAll) {
+        loadingAll = null;
+        paused = true;
+        saveSnapshot();
+        list?.resume();
+      }
+    }
+    searchToggle.setAttribute('aria-expanded', String(show));
+    searchToggle.setAttribute('aria-label', show ? '收起查找' : '查找收藏');
+    searchToggle.replaceChildren(icon(show ? 'x' : 'search', 20));
+    libraryMeta.hidden = !show && !localSearch.value && !selectedTags.size && !selectedAuthors.size;
+    filterToggle.classList.toggle('active', !filterPanel.hidden || !!selectedTags.size || !!selectedAuthors.size);
+    if (localSearch.value || selectedTags.size || selectedAuthors.size) filterCards();
+  }
+
+  function setManaging(on) {
+    if (batch || (on && (selectionStale || !cards.size))) return;
+    if (on && loadingAll) {
+      loadingAll = null;
+      paused = true;
+      saveSnapshot();
+      renderFacets();
+    }
+    managing = on;
+    selected.clear();
+    page.classList.toggle('is-managing', on);
+    document.body.classList.toggle('managing-collection', on);
+    mode.setAttribute('aria-pressed', String(on));
+    mode.textContent = on ? '完成' : '管理';
+    searchToggle.hidden = on;
+    details.inert = on;
+    for (const button of [folderButton, orderSwitch, filterToggle, layout]) button.disabled = on;
+    for (const card of cards.values()) card.querySelector('a').inert = on;
+    updateSelectionBar();
+    list?.resume();
+  }
+  const onEscape = event => {
+    if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing || event.keyCode === 229
+        || document.body.classList.contains('modal-open') || inactive()) return;
+    if (managing && !batch) {
+      setManaging(false);
+      mode.focus({ preventScroll: true });
+    } else if (!managing && !searchBox.hidden && !localSearch.value) {
+      toggleSearch(false);
+      searchToggle.focus({ preventScroll: true });
+    }
+  };
+  window.addEventListener('keydown', onEscape);
 
   function refreshRoute(nextFolder = folderId) {
     location.hash = `#/favorites?o=${encodeURIComponent(o)}&folder=${encodeURIComponent(nextFolder)}&_r=${Date.now()}`;
@@ -861,31 +944,29 @@ export function favoritesView(root, params, ctx) {
 
   function renderFolders() {
     folderWrap.replaceChildren(...folders.map(([id, name]) => h('a', {
-      class: 'chip' + (String(id) === String(folderId) ? ' active' : ''),
+      class: 'choice-row',
+      onclick: e => { if (!e.button && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) folderDialog?.close(); },
       href: `#/favorites?o=${encodeURIComponent(o)}&folder=${encodeURIComponent(id)}`,
       'aria-current': String(id) === String(folderId) ? 'page' : null,
     }, sessionFolderIds.has(String(id)) ? `${name}（本会话）` : name)));
-    const activeFolder = folderWrap.querySelector('a[aria-current="page"]');
-    if (activeFolder && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
-      if (inactive() || !activeFolder.isConnected) return;
-      const { left, right } = activeFolder.getBoundingClientRect();
-      const bounds = folderWrap.getBoundingClientRect();
-      if (left < bounds.left || right > bounds.right) folderWrap.scrollLeft += left - bounds.left - 10;
-    });
     const currentName = folders.find(([id]) => id === String(folderId))?.[1] || '收藏夹';
-    const libraryTitle = page.querySelector('.favorite-library-head h2');
-    if (libraryTitle) libraryTitle.textContent = currentName === '全部' ? '全部作品' : currentName;
+    folderTitle.textContent = currentName;
+    folderButton.title = currentName + ' · ' + scopeText.textContent;
+    folderButton.setAttribute('aria-label', '收藏夹：' + folderButton.title);
+    folderButton.classList.toggle('session-folder', sessionFolderIds.has(folderId));
     const create = h('button', {
       class: 'favorite-folder-action primary', type: 'button', 'aria-label': '新建收藏夹', title: '新建收藏夹',
       onclick: async () => {
+        folderDialog?.close();
         const name = await promptDialog({
           title: '新建收藏夹',
           placeholder: '输入收藏夹名称',
           confirmText: '创建',
         });
-        if (!name || !name.trim()) return;
+        if (inactive() || !name?.trim()) return;
         try {
           const result = await api.favoriteFolder('add', '0', name.trim(), '');
+          if (inactive()) return;
           toast(result?.scope === 'cloud' ? '云端收藏夹已创建' : '收藏夹已创建（仅本会话）');
           refreshRoute('0');
         } catch (e) { if (!isAbort(e)) toast(e.message); }
@@ -894,49 +975,53 @@ export function favoritesView(root, params, ctx) {
     const rename = h('button', {
       class: 'favorite-folder-action', type: 'button', disabled: folderId === '0', 'aria-label': '重命名收藏夹', title: '重命名收藏夹',
       onclick: async () => {
+        folderDialog?.close();
         const name = await promptDialog({
           title: '重命名收藏夹',
           initialValue: currentName,
           placeholder: '输入新的收藏夹名称',
           confirmText: '保存',
         });
-        if (!name || !name.trim() || name.trim() === currentName) return;
+        if (inactive() || !name?.trim() || name.trim() === currentName) return;
         try {
           const result = await api.favoriteFolder('edit', folderId, name.trim(), '');
+          if (inactive()) return;
           toast(result?.scope === 'cloud' ? '云端收藏夹已重命名' : '收藏夹已重命名（仅本会话）');
           refreshRoute();
         } catch (e) { if (!isAbort(e)) toast(e.message); }
       },
-    }, icon('edit-3', 15));
+    }, icon('edit-3', 15), '改名');
     const remove = h('button', {
       class: 'favorite-folder-action danger', type: 'button', disabled: folderId === '0', 'aria-label': '删除收藏夹', title: '删除收藏夹',
       onclick: async () => {
+        folderDialog?.close();
         const ok = await confirmDialog({
           title: `删除“${currentName}”？`,
           message: '收藏夹内的漫画不会从总收藏中移除。',
           confirmText: '删除收藏夹',
           danger: true,
         });
-        if (!ok) return;
+        if (!ok || inactive()) return;
         try {
           const result = await api.favoriteFolder('del', folderId, '', '');
+          if (inactive()) return;
           toast(result?.scope === 'cloud' ? '云端收藏夹已删除' : '收藏夹已删除（仅本会话）');
           refreshRoute('0');
         } catch (e) { if (!isAbort(e)) toast(e.message); }
       },
-    }, icon('trash-2', 15));
+    }, icon('trash-2', 15), '删除');
     manageBar.replaceChildren(create, rename, remove);
   }
 
-  let allLoaded = false;
 
   // 收藏接口是切换而非幂等删除。锁定确认过的 ID；离页、身份变化或结果不明时
   // 不再发下一项，也不重放当前请求。已经发出的写操作仍等它完成。
   async function runBatch(target = null) {
-    if (batch || selectionStale || inactive() || !selected.size) return;
+    if (!managing || batch || selectionStale || inactive() || !selected.size) return;
     const ids = [...selected];
     const task = { stop: false };
     batch = task;
+    mode.disabled = true;
     loadingAll = null;
     backgroundController.abort();
     const progress = h('span', { class: 'favorite-selection-count' }, `0 / ${ids.length}`);
@@ -946,7 +1031,7 @@ export function favoritesView(root, params, ctx) {
       stop.textContent = '正在停止…';
     } }, '停止');
     selectionBar.replaceChildren(progress, stop);
-    const controls = [page.querySelector('.favorite-select-visible'), ...page.querySelectorAll('input[data-select]')];
+    const controls = [selectVisible, ...page.querySelectorAll('input[data-select]')];
     for (const control of controls) if (control && !control.disabled) {
       control.disabled = true;
       control.dataset.batchDisabled = '1';
@@ -982,6 +1067,7 @@ export function favoritesView(root, params, ctx) {
     if (uncertain) {
       // 切换操作可能已在上游生效，必须重新读取列表才能再次操作。
       selectionStale = true;
+      updateNotice.textContent = '操作结果未确认，刷新核对';
       selected.clear();
       for (const control of controls) if (control) control.disabled = true;
     }
@@ -990,12 +1076,13 @@ export function favoritesView(root, params, ctx) {
     // 取消收藏可能移动上游分页边界；不要用缩短的旧页拼接新的下一页。
     if (uncertain || (!target && done.length) || (folderId !== '0' && done.length)) {
       rawPages = [];
-      showUpdate();
+      showUpdate(uncertain);
     } else saveSnapshot();
     const scope = target && done.length ? `（云端 ${cloud}，本会话 ${done.length - cloud}）` : '';
     toast(`已${target ? '移动' : '取消收藏'} ${done.length}/${ids.length} 项${scope}`
       + (uncertain ? '，结果未确认，请刷新核对' : task.stop ? '，已停止' : ''));
-    updateSelectionBar();
+    if (uncertain || !selected.size) setManaging(false);
+    else updateSelectionBar();
     filterCards();
     renderFacets();
     list?.resume();
@@ -1003,40 +1090,44 @@ export function favoritesView(root, params, ctx) {
 
   function updateSelectionBar(sync = true) {
     if (batch) return;
-    selectionBar.hidden = !selected.size;
+    mode.disabled = !managing && (!cards.size || selectionStale);
+    headerTitle.textContent = managing ? '已选 ' + selected.size + ' 项' : '书架';
+    selectionBar.hidden = !managing;
     if (sync) cards.forEach((card, id) => {
       const checked = selected.has(id);
       card.classList.toggle('is-selected', checked);
       const box = card.querySelector('input[data-select]');
       if (box) box.checked = checked;
     });
-    if (!selected.size) { selectionBar.replaceChildren(); return; }
+    if (!managing) { selectionBar.replaceChildren(); return; }
+    selectVisible.disabled = selectionStale || !visibleCount;
+    selectVisible.textContent = visibleCount && selected.size === visibleCount ? '取消全选' : '选择当前';
+    if (selectionBar.contains(selectVisible)) {
+      for (const action of selectionBar.querySelectorAll('.btn')) action.disabled = !selected.size;
+      return;
+    }
     const move = h('button', {
-      class: 'btn primary', type: 'button',
+      class: 'btn', type: 'button', disabled: !selected.size,
       onclick: async () => {
-        const target = await chooseFolder(folders, `移动 ${selected.size} 项到…`, folderId);
+        if (!folders.some(([id]) => id !== folderId)) return toast('请先在收藏夹菜单新建分组');
+        const choices = folders.map(([id, name]) => [id, sessionFolderIds.has(id) ? name + '（本会话）' : name]);
+        const target = await chooseFolder(choices, '移动 ' + selected.size + ' 项到…', folderId);
         if (target && !inactive()) await runBatch(target);
       },
-    }, icon('folder', 15), '移动到收藏夹');
+    }, '移动');
     const unfavorite = h('button', {
-      class: 'btn', type: 'button',
+      class: 'btn remove-favorites', type: 'button', disabled: !selected.size,
       onclick: async () => {
         const ok = await confirmDialog({
           title: '批量取消收藏',
-          message: `确定取消收藏选中的 ${selected.size} 部作品吗？`,
+          message: '从账号收藏中移除选中的 ' + selected.size + ' 部作品？本机阅读记录和离线内容不变。',
           confirmText: '取消收藏',
           danger: true,
         });
         if (ok && !inactive()) await runBatch();
       },
-    }, icon('trash-2', 15), '取消收藏');
-    selectionBar.replaceChildren(
-      h('div', { class: 'favorite-selection-count' }, icon('check-square', 17), h('strong', null, `已选择 ${selected.size} 项`)),
-      h('div', { class: 'favorite-selection-actions' }, move, unfavorite,
-        h('button', { class: 'btn', type: 'button', onclick: () => {
-          selected.clear();
-          updateSelectionBar();
-        } }, '完成')));
+    }, '取消收藏');
+    selectionBar.replaceChildren(selectVisible, h('div', { class: 'favorite-selection-actions' }, move, unfavorite));
   }
 
   function filterCards(appended) {
@@ -1066,9 +1157,15 @@ export function favoritesView(root, params, ctx) {
     }
     filterToggle.classList.toggle('active', !filterPanel.hidden || tags.length + authors.length > 0);
     filterEmpty.hidden = !(hasFilters && cards.size > 0 && visible === 0);
+    libraryMeta.hidden = searchBox.hidden && !hasFilters;
+    const scope = allLoaded ? '全部' : '已加载';
+    const summary = searchBox.hidden && query ? '「' + localSearch.value.trim() + '」' : '';
     libraryMeta.textContent = hasFilters
-      ? `${visible} 个匹配结果 · 已加载 ${cards.size} 部`
-      : `已加载 ${cards.size} 部${cards.size && !allLoaded ? ' · 向下滚动继续加载' : ''}`;
+      ? `${summary}${visible} 个匹配结果 · ${scope} ${cards.size} 部`
+      : `${allLoaded ? '全部' : '已加载'} ${cards.size} 部`;
+    searchToggle.classList.toggle('active', hasFilters);
+    if (!managing) mode.disabled = !cards.size || selectionStale;
+    else if (appended) updateSelectionBar(false);
   }
 
   function facetChips(counts, selected, emptyText) {
@@ -1164,6 +1261,13 @@ export function favoritesView(root, params, ctx) {
     // 选择框与详情链接是兄弟节点，触屏选择、键盘空格不触发导航。
     const link = comicCard(item);
     link.dataset.favoriteId = id;
+    link.inert = managing;
+    const rec = progress.get(String(id));
+    if (rec && Number.isInteger(rec.page) && rec.page >= 0) {
+      const meta = link.querySelector('.card-meta');
+      meta.textContent = (rec.chapterName ? rec.chapterName + ' · ' : '读至 ') + '第 ' + (rec.page + 1) + ' 页';
+      meta.title = meta.textContent;
+    }
     const card = h('div', { class: 'comic-card-stack' }, link);
     card.dataset.favoriteCard = '1';
     card.dataset.favoriteId = id;
@@ -1176,8 +1280,9 @@ export function favoritesView(root, params, ctx) {
       'aria-label': `选择${item.name || id || '该作品'}`,
       class: 'favorite-card-check',
       onclick: (e) => e.stopPropagation(),
-      onkeydown: (e) => e.stopPropagation(),
+      onkeydown: (e) => { if (e.key !== 'Escape') e.stopPropagation(); },
       onchange: (e) => {
+        if (!managing || batch || selectionStale) return;
         if (e.target.checked) selected.add(id); else selected.delete(id);
         card.classList.toggle('is-selected', e.target.checked);
         updateSelectionBar(false);
@@ -1210,7 +1315,7 @@ export function favoritesView(root, params, ctx) {
       selected.clear();
       visibleCount = 0;
       selectionStale = false;
-      page.querySelector('.favorite-select-visible').disabled = false;
+      selectVisible.disabled = false;
       tagCounts.clear();
       authorCounts.clear();
       updateSelectionBar();
@@ -1241,6 +1346,7 @@ export function favoritesView(root, params, ctx) {
       repeated: repeatedPage || (rawList.length > 0 && !deduped.hasNew),
     });
     const items = source.map(decorateFavorite).filter(Boolean);
+    emptySourcePage = !items.length && !allLoaded;
     filterCards(items);
     return {
       items,
@@ -1258,9 +1364,15 @@ export function favoritesView(root, params, ctx) {
     if (nextRevision !== null) cacheRevision = nextRevision;
   }
 
-  function showUpdate() {
+  function showUpdate(stale = true) {
     if (inactive()) return;
     hasUpdates = true;
+    // 上游已变化，旧快照仍可浏览；不能用它重复发送非幂等的收藏切换。
+    if (stale) {
+      selectionStale = true;
+      if (managing && !batch) setManaging(false);
+      mode.disabled = true;
+    }
     updateNotice.hidden = false;
   }
 
@@ -1312,9 +1424,9 @@ export function favoritesView(root, params, ctx) {
   }, {
     initialPages: () => rawPages.map((res, index) => processFavoritePage(index + 1, res)),
     canLoadMore: () => !batch && !hasUpdates && !inactive(),
-    canRefresh: () => !batch,
+    canRefresh: () => !managing && !batch,
     // 本地筛选会把哨兵拉到视口中，不得因此自动下载整个收藏库。
-    autoLoad: () => !filtering && !batch && !loadingAll && !paused && !hasUpdates,
+    autoLoad: () => !emptySourcePage && !filtering && !batch && !loadingAll && !paused && !hasUpdates,
     onRefresh: () => {
       loadingAll = null;
       paused = false;
@@ -1328,21 +1440,34 @@ export function favoritesView(root, params, ctx) {
       hasUpdates = false;
       foldersHydrated = false;
       updateNotice.hidden = true;
+      updateNotice.textContent = '收藏有更新，点击刷新';
     },
     empty: () => h('div', { class: 'favorite-empty', style: { gridColumn: '1/-1' } },
       h('div', { class: 'favorite-empty-icon' }, icon('star', 28)),
-      h('h3', null, '收藏夹还是空的'),
-      h('p', null, '遇到喜欢的作品时点一下收藏，之后就能在这里继续阅读。'),
+      h('h3', null, emptySourcePage ? '本页没有匹配作品' : '暂无可显示的收藏'),
+      h('p', null, emptySourcePage ? '可以继续加载下一页。' : '试试切换收藏夹或查看屏蔽设置。'),
       h('a', { class: 'btn primary', href: '#/' }, '去首页看看', icon('arrow-right', 15))),
   });
   page.append(list.root);
   const unsubscribe = navigationState.subscribe((reason) => {
     if (inactive()) return;
+    if (['unauthorized', 'auth', 'source', 'host', 'all'].includes(reason)) {
+      document.body.classList.remove('managing-collection');
+      headerTitle.textContent = '书架';
+      mode.disabled = true;
+      searchToggle.hidden = true;
+      folderDialog?.close();
+    }
     if (reason === 'unauthorized') {
       destroyed = true;
       list.destroy();
       backgroundController.abort();
-      page.replaceChildren(errorBox('登录会话已失效，请重新登录'));
+      page.classList.remove('is-managing');
+      page.replaceChildren(page.children[0], libraryNav,
+        h('section', { class: 'empty' }, icon('star', 34),
+          h('h2', null, '登录 JM 查看收藏'),
+          h('p', null, '如登录会话已失效，请重新登录。本机历史与离线书籍仍可从书架打开。'),
+          h('a', { class: 'btn primary', href: '#/user' }, '前往登录')));
     } else if (['auth', 'source', 'host', 'all'].includes(reason)) {
       destroyed = true;
       list.destroy();
@@ -1357,9 +1482,12 @@ export function favoritesView(root, params, ctx) {
   });
   queueMicrotask(() => { if (!inactive()) revalidateSnapshot(); });
   return () => {
+    document.body.classList.remove('managing-collection');
+    window.removeEventListener('keydown', onEscape);
+    folderDialog?.close();
     navigationState.save(stateKey, {
       query: localSearch.value, tags: [...selectedTags], authors: [...selectedAuthors],
-      logic: filterLogic, expanded: !filterPanel.hidden,
+      logic: filterLogic, expanded: !filterPanel.hidden, searchOpen: !searchBox.hidden,
     }, { token: cacheToken });
     saveSnapshot();
     destroyed = true;

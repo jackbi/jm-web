@@ -113,7 +113,7 @@ async function run(chromium) {
     const open = hash => page.goto(origin + '/' + hash, { waitUntil: 'domcontentloaded' });
     const select = selector => page.locator(selector);
     const atPage = n => page.waitForFunction(num => document.querySelector('.r-center')?.textContent === num + ' / 3', n);
-    const inputSelector = '#main .search-input-wrap input';
+    const inputSelector = '#topbar .search-input-wrap input';
     await open('#/search');
     await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 15000 });
     await page.evaluate(seedLibrary);
@@ -127,8 +127,12 @@ async function run(chromium) {
       const input = select(inputSelector);
       await input.fill('draft query');
       await input.evaluate(i => i.setSelectionRange(1, 4));
+      await select('.search-exclude-toggle').click();
       await select('.search-exclude-card').getByText('TEST_TAG', { exact: true }).click();
       await select('.search-exclude-card .chip.active').first().waitFor();
+      assert.equal(await select('.search-exclusions .chip').count(), 0, '模板尚未应用');
+      await select('.jmw-modal-actions .primary').click();
+      await select('.search-exclusions .chip.active').first().waitFor();
       assert.deepEqual(await input.evaluate(i => [i.value, i.selectionStart, i.selectionEnd]), ['draft query', 1, 4]);
     }
     assert.equal(new URLSearchParams(page.url().split('?')[1]).get('q'), 'done');

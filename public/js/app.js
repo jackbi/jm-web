@@ -103,9 +103,7 @@ const skipLink = h('a', {
 }, '跳到主要内容');
 
 /* ---------- 顶栏 ---------- */
-const avatarMini = h('a', {
-  id: 'avatar-mini', href: '#/user', dataset: { nav: '#/user' }, title: '个人中心', 'aria-label': '打开我的页面',
-}, icon('user', 16));
+const avatarMini = h('span', { id: 'avatar-mini', 'aria-hidden': 'true' }, icon('user', 16));
 const searchClearBtn = h('button', {
   class: 'top-search-clear', type: 'button', hidden: true,
   title: '清空搜索词', 'aria-label': '清空搜索词',
@@ -119,7 +117,7 @@ const syncTopSearchClear = () => {
   searchClearBtn.hidden = !searchInput.value;
 };
 const searchInput = h('input', {
-  class: 'input', placeholder: '搜索漫画…（按 / 快速聚焦）', 'aria-label': '搜索漫画',
+  class: 'input', placeholder: '搜索漫画、作者或编号', 'aria-label': '搜索漫画', enterkeyhint: 'search',
   oninput: syncTopSearchClear,
   onkeydown: (e) => {
     if (e.isComposing || e.keyCode === 229) return;
@@ -139,19 +137,23 @@ const searchInput = h('input', {
 
 const backAction = h('button', {
   class: 'icon-btn route-back', type: 'button', hidden: true, 'aria-label': '返回上一页',
-  onclick: () => backWithinApp(),
+  onclick: () => backWithinApp(backAction.dataset.parent || '#/'),
 }, icon('arrow-left', 20));
+const mobileContext = h('div', { class: 'mobile-context' });
+const routeTitle = h('span', { class: 'route-title' });
 const searchSlot = h('div', { class: 'top-search-slot' });
 const topbar = h('div', { id: 'topbar' }, backAction,
   h('a', { class: 'logo', href: '#/', 'aria-label': 'JM Web 首页' },
     h('span', { class: 'logo-mark', 'aria-hidden': 'true' }, brandLogo(22)),
     h('span', { class: 'logo-word' }, 'Web'),
   ),
+  mobileContext, routeTitle,
   h('nav', { class: 'nav-links', 'aria-label': '主导航' },
     navLink('#/', '首页'),
     navLink('#/category', '分类'),
-    navLink('#/week', '每周必看'),
-    navLink('#/favorites', '收藏'),
+    navLink('#/week', '每周'),
+    navLink('#/favorites', '书架'),
+    h('a', { class: 'nav-me', href: '#/user', dataset: { nav: '#/user' } }, avatarMini, '我的'),
   ),
   searchSlot,
   h('div', { class: 'top-search' },
@@ -160,19 +162,10 @@ const topbar = h('div', { id: 'topbar' }, backAction,
     searchClearBtn,
   ),
   h('div', { class: 'spacer' }),
-  h('button', {
-    class: 'icon-btn mobile-search', dataset: { topAction: 'search' }, title: '搜索', 'aria-label': '打开搜索',
-    onclick: () => {
-      const field = main.querySelector('.search-input-wrap input');
-      if (!field) { location.hash = '#/search'; return; }
-      // 再点搜索是编辑当前条件，不清掉已有关键词、草稿和结果列表。
-      field.focus();
-      field.select();
-    },
-  }, icon('search', 19)),
+  h('a', { class: 'icon-btn mobile-search', href: '#/search', title: '搜索', 'aria-label': '打开搜索' }, icon('search', 21)),
+  h('a', { class: 'icon-btn top-history', href: '#/local-history', title: '阅读历史', 'aria-label': '阅读历史' }, icon('history', 21)),
   h('a', { class: 'icon-btn', href: '#/analytics', dataset: { topAction: 'analytics' }, title: '数据统计', 'aria-label': '打开数据统计' }, icon('chart', 20)),
   h('button', { class: 'icon-btn', dataset: { topAction: 'settings' }, title: '设置', 'aria-label': '打开设置', onclick: () => { location.hash = '#/settings'; } }, icon('settings', 20)),
-  avatarMini,
 );
 
 /* ---------- 底部 Tab（手机） ---------- */
@@ -180,7 +173,7 @@ const tabbar = h('nav', { id: 'tabbar', 'aria-label': '移动导航' },
   tab('#/', 'house', '首页'),
   tab('#/category', 'layout-grid', '分类'),
   tab('#/week', 'calendar-days', '每周'),
-  tab('#/favorites?o=mp&folder=0', 'star', '收藏更新', '#/favorites'),
+  tab('#/favorites', 'library', '书架'),
   tab('#/user', 'user', '我的'),
 );
 
@@ -196,7 +189,7 @@ const routes = [
   { re: /^\/category\/?$/, view: (r, _m, _q, ctx) => categoryView(r, ctx) },
   { re: /^\/week\/?$/, view: (r, _m, q, ctx) => weekView(r, q, ctx) },
   { re: /^\/album\/(\d+)\/?$/, view: (r, m, _q, ctx) => albumView(r, m[1], ctx) },
-  { re: /^\/downloads\/?$/, view: lazyView(loadDownloadView, (mod, r) => mod.downloadsView(r)) },
+  { re: /^\/downloads\/?$/, view: lazyView(loadDownloadView, (mod, r, _m, _q, ctx) => mod.downloadsView(r, ctx)) },
   { re: /^\/offline\/(\d+)\/(\d+)\/?$/, view: lazyView(loadReader, (mod, r, m, q) => {
     const params = new URLSearchParams(q);
     params.set('aid', m[1]);
@@ -423,6 +416,7 @@ function render(navigation = {}) {
     if (m) {
       main.replaceChildren();
       mountShell();
+      highlightNav(path, search);
       // 阅读器为全屏固定层，隐藏底部 Tab
       const fullScreenView = route.re.source.includes('read') || path.startsWith('/offline/');
       currentRouteKey = routeKey;
@@ -445,6 +439,8 @@ function render(navigation = {}) {
       const ctx = {
         entryId: targetEntryId,
         signal: controller.signal,
+        // 窄屏标题和动作进入固定顶栏，宽屏在内容区原位显示，始终只有一套控件。
+        header: (element) => responsiveHeader(element, controller.signal),
         isActive: () => !disposed && generation === renderGeneration,
         navigationType: navigation.historyTraversal === true ? 'history' : 'new',
         restoreScroll: navigation.historyTraversal === true || sameEntryRefresh,
@@ -482,7 +478,6 @@ function render(navigation = {}) {
         main.replaceChildren(errorBox(routeErrorMessage(e)));
       }
       if (!path.startsWith('/offline/')) trackPage();
-      highlightNav(path, search);
       if (!fullScreenView) {
         const shouldRestore = navigation.historyTraversal === true || sameEntryRefresh;
         const savedY = routeScrollPositions.get(currentRouteEntryId);
@@ -508,25 +503,61 @@ function render(navigation = {}) {
     { restore: shouldRestore });
 }
 
+function responsiveHeader(element, signal) {
+  const host = h('div', { class: 'context-host' });
+  if (signal.aborted) return host;
+  const narrow = window.matchMedia('(max-width: 899px)');
+  const position = () => {
+    const target = narrow.matches ? mobileContext : host;
+    if (signal.aborted || element.parentNode === target) return;
+    const focused = element.contains(document.activeElement) ? document.activeElement : null;
+    target.replaceChildren(element);
+    if (focused) focused.focus({ preventScroll: true });
+  };
+  position();
+  if (narrow.addEventListener) narrow.addEventListener('change', position);
+  else narrow.addListener(position);
+  signal.addEventListener('abort', () => {
+    if (narrow.removeEventListener) narrow.removeEventListener('change', position);
+    else narrow.removeListener(position);
+    element.remove();
+  }, { once: true });
+  return host;
+}
+
+const pageTitles = {
+  category: '分类', week: '每周必看', user: '我的', favorites: '书架',
+  'local-history': '书架', 'watch-history': '书架', downloads: '书架', album: '作品详情',
+  'category/list': '分类', 'promote/list': '专题', signin: '每日签到', 'my-comments': '我的评论',
+  settings: '设置', advanced: '功能中心', 'blocked-tags': '内容偏好', palette: '外观与配色',
+  security: '应用锁', backup: '备份与恢复', cache: '存储管理', personas: '对话人格',
+  network: '网络设置', logs: '运行日志', extract: '识别编号', feedback: '反馈留言',
+  about: '关于', analytics: '数据统计', popular: '本站人气',
+};
+
 function highlightNav(path, searchParams = null) {
-  backAction.hidden = !/^\/(album\/|search\/?$|category\/list|promote\/list)/.test(path);
-  if (path.startsWith('/search') && searchParams && document.activeElement !== searchInput) {
-    searchInput.value = searchParams.get('q') || '';
+  const key = path.startsWith('/album/') ? 'album' : path.replace(/^\/|\/$/g, '') || 'home';
+  const library = ['favorites', 'local-history', 'watch-history', 'downloads'].includes(key);
+  const primary = ['home', 'week', 'category', 'user'].includes(key) || library;
+  topbar.dataset.view = library ? 'library' : key;
+  topbar.classList.toggle('secondary', !primary);
+  routeTitle.textContent = pageTitles[key] || '';
+  backAction.hidden = primary || key === 'read';
+  backAction.dataset.parent = key === 'category/list' ? '#/category'
+    : ['home', 'album', 'promote/list', 'search', 'category', 'week'].includes(key) ? '#/'
+    : ['network', 'logs', 'security', 'backup', 'blocked-tags', 'palette', 'cache'].includes(key) ? '#/settings'
+    : key === 'popular' ? '#/analytics' : '#/user';
+  if (path.startsWith('/search') || setting.hideRecent) {
+    // 实际的搜索草稿由搜索页和历史条目持有，不把它带到首页或其他公开位置。
+    searchInput.value = '';
     syncTopSearchClear();
   }
-  const desktopActive = path === '/' ? '#/'
-    : path.startsWith('/category') ? '#/category'
-    : path.startsWith('/week') ? '#/week'
-    : path.startsWith('/favorites') ? '#/favorites'
-    : (path.startsWith('/user') || path.startsWith('/settings')
-      || path.startsWith('/signin') || path.startsWith('/watch-history')
-      || path.startsWith('/my-comments') || path.startsWith('/local-history') || path.startsWith('/downloads')
-      || path.startsWith('/advanced') || path.startsWith('/blocked-tags') || path.startsWith('/palette')
-      || path.startsWith('/security') || path.startsWith('/backup') || path.startsWith('/personas')
-      || path.startsWith('/ai') || path.startsWith('/network') || path.startsWith('/logs')
-      || path.startsWith('/extract') || path.startsWith('/cache') || path.startsWith('/feedback') || path.startsWith('/about')) ? '#/user'
-    : null;
-  document.querySelectorAll('#topbar .nav-links a, #topbar #avatar-mini, #tabbar a').forEach((a) => {
+  const desktopActive = key === 'home' ? '#/'
+    : key === 'category' || key === 'category/list' ? '#/category'
+    : key === 'week' ? '#/week'
+    : library ? '#/favorites'
+    : ['album', 'search', 'promote/list'].includes(key) ? null : '#/user';
+  document.querySelectorAll('#topbar .nav-links a, #tabbar a').forEach((a) => {
     const isActive = a.dataset.nav === desktopActive;
     a.classList.toggle('active', isActive);
     if (isActive) a.setAttribute('aria-current', 'page');
@@ -579,6 +610,9 @@ function installShellEnhancements() {
       e.preventDefault();
       field.focus();
       field.select();
+    } else if (!document.body.classList.contains('in-chat')) {
+      e.preventDefault();
+      location.hash = '#/search';
     }
   });
 }

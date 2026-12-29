@@ -48,6 +48,13 @@ const ICONS = {
   'chevron-right': '<path d="m9 18 6-6-6-6"/>',
   'download': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
   'refresh-cw': '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/>',
+  'library': '<path d="M4 4v16M8 4v16M12 4v16M16 5l5 14"/>',
+  'sliders': '<path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>',
+  'more': '<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g>',
+  'sort': '<path d="M8 20V4L4 8m12-4v16l4-4"/>',
+  'locate': '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>',
+  'page-back': '<path d="M5 5v14M19 5 9 12l10 7Z"/>',
+  'page-next': '<path d="M19 5v14M5 5l10 7-10 7Z"/>',
   'x': '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
 };
 

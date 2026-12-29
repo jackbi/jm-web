@@ -140,10 +140,82 @@ async function forms({ createTab, origin }) {
   console.log('登录标签、AI 控件实际命中和输入法组合状态通过');
 }
 
+async function library({ state, origin, createTab }) {
+  const tab = await createTab();
+  await tab.goto(origin + '/#/search');
+  await tab.evaluate(() => localStorage.setItem('jmw_setting', JSON.stringify({
+    ...JSON.parse(localStorage.getItem('jmw_setting')), collectGridColumns: 2, searchGridColumns: 2,
+    hideRecent: true,
+  })));
+  await tab.reload();
+  for (const route of ['search?q=山', 'favorites']) {
+    await tab.goto(origin + '/#/' + route);
+    const area = route === 'favorites' ? '.collect-page' : '.search-page';
+    const cards = tab.locator(area + ' .grid a.comic-card');
+    await cards.first().waitFor();
+    const metrics = await cards.evaluateAll(items => {
+      const limit = document.querySelector('#tabbar').getBoundingClientRect().top;
+      const rects = items.map(el => el.getBoundingClientRect());
+      return [rects.filter(b => b.top === rects[0].top).length,
+        rects.filter(b => b.top >= 0 && b.bottom <= limit).length];
+    });
+    assert.equal(metrics[0], 2);
+    assert(metrics[1] >= 4, route + ' 首屏完整卡片不足四张 ' + metrics);
+  }
+  const count = () => state.requests.filter(x => x.endpoint === 'favorites').length;
+  const loaded = count();
+  const item = tab.locator('.comic-card-stack').first();
+  const manage = tab.locator('.favorite-manage');
+  const select = tab.locator('.favorite-card-check');
+  const mode = tab.locator('.book-layout');
+  const y = () => item.evaluate(el => el.getBoundingClientRect().top);
+  const anchor = await y();
+  await manage.click();
+  await select.first().focus();
+  await tab.keyboard.press('Space');
+  assert(await select.first().isChecked());
+  await tab.locator('.favorite-select-visible').click();
+  assert.equal(await tab.locator('.is-selected').count(), await select.count());
+  assert(await mode.isDisabled());
+  assert(Math.abs(await y() - anchor) <= 1);
+  await select.first().focus();
+  await tab.keyboard.press('Escape');
+  await select.first().waitFor({ state: 'hidden' });
+  assert(await manage.evaluate(el => document.activeElement === el));
+  assert.equal(await tab.locator('.is-selected').count(), 0);
+  const name = item.locator('.name');
+  await name.evaluate(el => { el.textContent = '这一行很长，检查所有分卷的完整书名'.repeat(7); });
+  await mode.click();
+  assert(await name.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.clientHeight > 90));
+  const next = tab.locator('.comic-card-stack').nth(1);
+  const secondTop = () => next.evaluate(el => el.getBoundingClientRect().top);
+  const row = await secondTop();
+  await manage.click();
+  assert(Math.abs(row - await secondTop()) <= 1);
+  await manage.click();
+  await mode.click();
+  assert.equal(count(), loaded, '管理、全选和切换列表不能再取一遍书架');
+  await tab.locator('.favorite-folder-button').click();
+  await tab.locator('.favorite-folder-panel').waitFor();
+  await tab.keyboard.press('Escape');
+  await tab.locator('.favorite-folder-panel').waitFor({ state: 'hidden' });
+  assert(await tab.locator('.favorite-folder-button').evaluate(el => document.activeElement === el));
+  await tab.context().close();
+
+  const expired = await createTab();
+  await expired.route('**/api/favorites*', route => route.fulfill({ status: 401, json: { error: 'expired' } }));
+  await expired.goto(origin + '/#/favorites');
+  await visibleControl(expired.locator('.collect-page a[href="#/user"]'));
+  await visibleControl(expired.locator('.library-nav a[href="#/local-history"]'));
+  await expired.context().close();
+  console.log('两列密度、键盘管理、完整书名、稳定锚点、零重取、弹层焦点和账号过期分流通过');
+}
+
 async function run(engine) {
   await withSite(engine, async site => {
     await resume(site);
     await forms(site);
+    await library(site);
   });
 }
 

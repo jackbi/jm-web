@@ -294,18 +294,18 @@ class FakeClassList {
   );
 
   // index.html 同时包含浅色与深色 media 的 meta[name="theme-color"]；用户手动指定浅色/深色时必须同步更新全部标签。
-  const lightMeta = { content: '#f5f6f8', setAttribute(k, v) { if (k === 'content') this.content = v; } };
-  const darkMeta = { content: '#0c0e13', setAttribute(k, v) { if (k === 'content') this.content = v; } };
+  const lightMeta = { content: '#ffffff', setAttribute(k, v) { if (k === 'content') this.content = v; } };
+  const darkMeta = { content: '#121319', setAttribute(k, v) { if (k === 'content') this.content = v; } };
   global.document.querySelectorAll = (sel) => (sel === 'meta[name="theme-color"]' ? [lightMeta, darkMeta] : []);
   global.window.matchMedia = () => ({ matches: true }); // 模拟系统深色、应用手动切浅色
   setting.theme = 'light';
   applyTheme();
-  assert.strictEqual(lightMeta.content, '#f5f6f8');
-  assert.strictEqual(darkMeta.content, '#f5f6f8', '系统深色但应用强制浅色时，两个 theme-color 标签都必须同步为浅色');
+  assert.strictEqual(lightMeta.content, '#ffffff');
+  assert.strictEqual(darkMeta.content, '#ffffff', '系统深色但应用强制浅色时，两个 theme-color 标签都必须同步为浅色');
   setting.theme = 'dark';
   applyTheme();
-  assert.strictEqual(lightMeta.content, '#0c0e13');
-  assert.strictEqual(darkMeta.content, '#0c0e13', '应用强制深色时，两个 theme-color 标签都必须同步为深色');
+  assert.strictEqual(lightMeta.content, '#121319');
+  assert.strictEqual(darkMeta.content, '#121319', '应用强制深色时，两个 theme-color 标签都必须同步为深色');
 
   delete global.window;
   delete global.document;

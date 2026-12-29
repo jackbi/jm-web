@@ -58,11 +58,13 @@ const defaultSetting = {
   nsfwWarningDismissed: false,
   homeGridColumns: 0,
   collectGridColumns: 0,
-  favoriteOrder: 'mr',   // 收藏入口记住排序；快捷更新入口显式指定 mp
+  favoriteOrder: 'mp',   // 首次按更新时间，旧偏好与显式深链优先
   favoriteFolder: '0',   // 只保存 UI 偏好，账号/数据源变化时重置分组
   downloadGridColumns: 0,
   historyGridColumns: 0,
   searchGridColumns: 0,
+  bookListViews: [], // 只保存偏好使用完整标题行的页面名称，不保存作品或筛选
+  hideRecent: false, // 隐藏首页续读与最近搜索，不删除个人记录
 };
 
 function readJSON(key, fallback) {
@@ -154,7 +156,7 @@ export function applyTheme() {
   const prefersDark = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-color-scheme: dark)').matches;
   const dark = setting.theme === 'dark' || (setting.theme === 'auto' && prefersDark);
-  const color = dark ? '#0c0e13' : '#f5f6f8';
+  const color = dark ? '#121319' : '#ffffff';
   metas.forEach((meta) => meta.setAttribute('content', color));
 }
 

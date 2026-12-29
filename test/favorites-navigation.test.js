@@ -224,7 +224,7 @@ class Element {
     replaceState(next, _title, url) { this.state = next; replaced.push(url); location.hash = url; } };
   updateSetting({ favoriteOrder: 'mp', favoriteFolder: '1' });
   view = mount(false, '', 500); await turn();
-  assert.equal(view.root.querySelector('.favorite-order').querySelector('a[aria-current="page"]').textContent, '更新时间');
+  assert.equal(view.root.querySelector('.favorite-order').textContent, '更新时间');
   assert.equal(view.root.querySelector('.favorite-folders').querySelector('a[aria-current="page"]').textContent, folderName);
   assert.equal(location.hash, '#/favorites?o=mp&folder=1');
   assert.equal(history.state.__jmw_route_entry.id, 500, '补全默认 URL 不得新增历史项');
