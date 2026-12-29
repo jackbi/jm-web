@@ -31,6 +31,7 @@ const SHELL = [
   '/js/analytics-client.js',
   '/js/analytics-view.js',
   '/js/advanced.js',
+  '/js/device.js',
   '/js/assistant.js',
   '/js/maintenance.js',
   '/js/app.js',

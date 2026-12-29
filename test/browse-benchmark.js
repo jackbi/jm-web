@@ -4,7 +4,31 @@
 // 浏览器只访问本地合成站点。并排测量，不以单台机器的时钟结果作为 CI 断言。
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
 const { withSite } = require('./browse-browser.test');
+
+// 服务端实际生成的 HTML、静态模块闭包、经典脚本与样式表。这里测量可压缩字节，
+// 不包含缓存、协议头、API、图片、SW 预缓存或按路由延后加载的文件。
+async function startup(publicDir, create) {
+  const assets = create({ publicDir });
+  const load = (read, key) => {
+    const file = path.join(publicDir, key);
+    return read(file,fs.statSync(file));
+  };
+  const index = await load(assets.loadIndex, 'index.html');
+  const files = new Set([...index.body.toString().matchAll(/(?:src|href)="(\/(?:js|css)\/[^"?]+\.(?:js|css))\?v=/g)]
+    .map(m => m[1]));
+  const stats = { modules:0, styles:0, bytes:0, brotli:0 };
+  assert(files.has('/js/app.js') && files.has('/css/app.css'));
+  for (const key of ['/', ...files]) {
+    const entry = key === '/' ? index : await load(assets.load, key);
+    stats.bytes += entry.body.length;
+    stats.brotli += (await assets.encodedBody(entry,'br') || entry.body).length;
+    if (key.endsWith('.js')) stats.modules++;
+    if (key.endsWith('.css')) stats.styles++;
+  }
+  return stats;
+}
 
 async function run(chromium, previousRoot) {
   if (!previousRoot) throw new Error('需要旧版目录，见 docs/ux-review-2026-12-23.md');
@@ -13,7 +37,7 @@ async function run(chromium, previousRoot) {
     staticAssets: require(path.resolve(previousRoot, 'lib/static-assets.js')).createStaticAssets,
   };
   async function measure(legacy) {
-    const samples = [];
+    const samples = [], firstPage = [];
     await withSite(chromium, async ({ state, createTab, origin }) => {
       state.legacy = legacy;
       state.chapterAid = '307'; // 第三页第 8 项
@@ -43,8 +67,11 @@ async function run(chromium, previousRoot) {
         await tab.locator('.album-hero').waitFor();
         await tab.waitForTimeout(750); // 包含详情预热
         const album = await elements.count();
-        await tab.locator('.action-bar .primary').click();
+        const action = tab.locator('.action-bar .primary');
+        await action.evaluate(el=>el.addEventListener('click',()=>{window.openedAt = performance.now();},{capture:true,once:true}));
+        await action.click();
         await tab.waitForFunction(() => !!document.querySelector('.r-page-media img')?.naturalWidth);
+        firstPage.push(await tab.evaluate(()=>Math.round(performance.now() - window.openedAt)));
         await tab.waitForTimeout(150);
         await tab.goBack();
         await tab.locator('.album-hero').waitFor();
@@ -65,16 +92,24 @@ async function run(chromium, previousRoot) {
         await tab.waitForTimeout(180);
         const restored = await tab.evaluate(() => scrollY);
         assert(Math.abs(restored - y) < 3, '位置恢复后发生漂移');
-        const requests = state.requests.map(r => r.endpoint).filter(k => !['img', 'analytics/event'].includes(k));
+        const requests = state.requests.filter(r => !['img', 'analytics/event'].includes(r.endpoint))
+          .map(r => r.endpoint === 'search' ? 'search?p=' + r.p : r.endpoint);
+        if (!legacy) assert(!state.requests.some(r => r.endpoint === 'search' && r.p <= 3),
+          '从详情返回不应重复请求已载入的搜索分页');
         samples.push(ms);
         console.log(JSON.stringify({ legacy, i, home, album, y, restored, ms, requests }));
         await tab.context().close();
       }
     }, legacy ? previous : undefined);
-    return { samples, medianMs: [...samples].sort((a, b) => a - b)[2] };
+    const median = list => [...list].sort((a,b)=>a-b)[2];
+    return { samples, medianMs:median(samples), firstPage, firstPageMedianMs:median(firstPage) };
   }
   const [baseline, candidate] = await Promise.all([measure(true), measure(false)]);
   console.log({ baseline, candidate });
+  console.log('static startup', {
+    baseline: await startup(previous.publicDir, previous.staticAssets),
+    candidate: await startup(path.resolve(__dirname, '../public'), require('../lib/static-assets').createStaticAssets),
+  });
 }
 
 module.exports = run;

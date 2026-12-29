@@ -96,6 +96,10 @@ async function run(chromium, previousRoot) {
     await offline.goto(origin + '/#/downloads');
     await offline.locator('.offline-album').filter({ hasText: 'Sample A' }).waitFor();
     await offline.waitForFunction(() => [...document.styleSheets].some(s => s.href?.includes('/css/offline.css?v=')));
+    await offline.goto(origin + '/#/backup');
+    await offline.locator('.backup-page').waitFor();
+    await offline.goto(origin + '/#/cache');
+    await offline.locator('.storage-summary strong').waitFor();
     assert.deepEqual(errors, []);
     console.log('跨版本安装失败保护、再次升级与断网保留阅读进度通过', previous, '→', current);
   } finally {

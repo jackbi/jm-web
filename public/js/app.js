@@ -9,7 +9,7 @@ import { registerOfflineWorker } from './offline.js';
 import { NAV_STATE_KEY, hashRouteKey, rememberRouteEntry, backWithinApp } from './navigation.js';
 // advanced.js 承载本地应用锁，必须在任何网络探测前就绪，因此保持静态导入。
 import {
-  blockedTagsView, paletteView, securityView, backupView, cacheView,
+  securityView,
   prepareAdvancedRuntime, installAdvancedRuntime, isLocalAppLocked, showOnboarding,
 } from './advanced.js';
 
@@ -54,6 +54,7 @@ const loadReader = lazyModule(() => import('./reader.js'));
 const loadDownloadView = lazyModule(() => import('./download-view.js'));
 const loadUser = lazyModule(() => import('./user.js'));
 const loadFeedback = lazyModule(() => import('./feedback.js'));
+const loadDevice = lazyModule(() => import('./device.js'));
 const loadAssistant = lazyModule(() => import('./assistant.js'));
 const loadMaintenance = lazyModule(() => import('./maintenance.js'));
 const loadAnalytics = lazyModule(() => import('./analytics-view.js'));
@@ -232,16 +233,16 @@ const routes = [
   { re: /^\/local-history\/?$/, view: lazyView(loadUser, (mod, r, _m, _q, ctx) => mod.localHistoryView(r, ctx)) },
   { re: /^\/my-comments\/?$/, view: lazyView(loadUser, (mod, r, _m, q, ctx) => mod.myCommentsView(r, q, ctx)) },
   { re: /^\/advanced\/?$/, view: lazyView(loadUser, (mod, r, _m, _q, ctx) => mod.settingsView(r, ctx, true)) },
-  { re: /^\/blocked-tags\/?$/, view: (r) => blockedTagsView(r) },
-  { re: /^\/palette\/?$/, view: (r) => paletteView(r) },
+  { re: /^\/blocked-tags\/?$/, view: lazyView(loadDevice, (mod, r, _m, _q, ctx) => mod.blockedTagsView(r, ctx)) },
+  { re: /^\/palette\/?$/, view: lazyView(loadDevice, (mod, r, _m, _q, ctx) => mod.paletteView(r, ctx)) },
   { re: /^\/security\/?$/, view: (r) => securityView(r) },
-  { re: /^\/backup\/?$/, view: (r) => backupView(r) },
+  { re: /^\/backup\/?$/, view: lazyView(loadDevice, (mod, r, _m, _q, ctx) => mod.backupView(r, ctx)) },
   { re: /^\/personas\/?$/, view: lazyView(loadAssistant, (mod, r, m, q, ctx) => mod.personasView(r, m, q, ctx)) },
   { re: /^\/ai\/?$/, view: lazyView(loadAssistant, (mod, r, m, q, ctx) => mod.aiView(r, m, q, ctx)) },
   { re: /^\/network\/?$/, view: lazyView(loadMaintenance, (mod, r, m, q, ctx) => mod.networkView(r, m, q, ctx)) },
   { re: /^\/logs\/?$/, view: lazyView(loadMaintenance, (mod, r, m, q, ctx) => mod.logsView(r, m, q, ctx)) },
   { re: /^\/extract\/?$/, view: lazyView(loadMaintenance, (mod, r, m, q, ctx) => mod.extractCodeView(r, m, q, ctx)) },
-  { re: /^\/cache\/?$/, view: (r) => cacheView(r) },
+  { re: /^\/cache\/?$/, view: lazyView(loadDevice, (mod, r, _m, _q, ctx) => mod.cacheView(r, ctx)) },
   { re: /^\/about\/?$/, view: lazyView(loadMaintenance, (mod, r, m, q, ctx) => mod.aboutView(r, m, q, ctx, { installState, promptInstall })) },
   { re: /^\/settings\/?$/, view: lazyView(loadUser, (mod, r, _m, _q, ctx) => mod.settingsView(r, ctx)) },
 ];

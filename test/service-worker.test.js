@@ -202,7 +202,7 @@ function verifyShellInventory(shell) {
   assert.strictEqual(shellSet.size, shell.length, 'SHELL 不得包含重复缓存键');
   assert(shellSet.has('/js/navigation.js'), 'SHELL 必须包含 app.js 的 navigation.js 依赖');
   assert(shellSet.has('/js/navigation-cache.js'), 'SHELL 必须包含返回导航缓存模块');
-  for (const url of ['/js/assistant.js', '/js/maintenance.js']) assert(shellSet.has(url), '低频工具路由必须预缓存：' + url);
+  for (const url of ['/js/assistant.js', '/js/maintenance.js', '/js/device.js']) assert(shellSet.has(url), '低频工具路由必须预缓存：' + url);
   for (const url of ['/js/feedback.js', '/css/feedback.css']) assert(shellSet.has(url), '留言板资源必须预缓存：' + url);
   for (const url of ['/js/analytics-client.js', '/js/analytics-view.js', '/css/analytics.css']) assert(shellSet.has(url), `统计资源必须预缓存：${url}`);
 
