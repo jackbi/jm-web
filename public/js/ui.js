@@ -895,6 +895,8 @@ export function promptDialog({
   cancelText = '取消',
   autocomplete = 'off',
   sensitive = false,
+  trigger = null,
+  onOpen = null,
 } = {}) {
   return new Promise((resolve) => {
     let settled = false;
@@ -913,6 +915,7 @@ export function promptDialog({
           autocomplete,
           ...(isSecret ? { dataset: { clipboardPrivate: 'true' } } : {}),
         });
+    field.setAttribute('aria-label', placeholder || title);
     field.value = String(initialValue ?? '');
 
     let modal = null;
@@ -933,6 +936,7 @@ export function promptDialog({
 
     if (multiline) {
       field.addEventListener('keydown', (event) => {
+        if (event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
           event.preventDefault();
           finish(field.value);
@@ -954,10 +958,11 @@ export function promptDialog({
     modal = openModal({
       title,
       description: message,
-      body: form,
+      body: form, trigger,
       actions: [cancelBtn, confirmBtn],
       initialFocus: field,
       onClose: () => finish(null),
     });
+    onOpen?.(modal);
   });
 }

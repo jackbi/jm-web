@@ -105,10 +105,13 @@ function createWorkerHarness(initialFetch) {
     async precache() {
       return context.__swTest.precache();
     },
-    async lifecycle(type, data) {
+    async lifecycle(type, data, receipt = false) {
       const jobs = [];
-      listeners.get(type)({ data, waitUntil(promise) { jobs.push(promise); } });
+      let result;
+      const ports = receipt ? [{ postMessage(value) { result = value; } }] : [];
+      listeners.get(type)({ data, ports, waitUntil(promise) { jobs.push(promise); } });
       await Promise.all(jobs);
+      return result;
     },
     intercepted(pathname) {
       let intercepted = false;
@@ -194,7 +197,7 @@ function collectModuleDependencies(entry) {
 }
 
 function verifyShellInventory(shell) {
-  assert.match(workerSource, /const CACHE_VERSION = 'jmw-shell-v42'/, '外壳/版本化模块策略变更必须升级缓存版本');
+  assert.match(workerSource, /const CACHE_VERSION = 'jmw-shell-v43'/, '外壳/版本化模块策略变更必须升级缓存版本');
   const shellSet = new Set(shell);
   assert.strictEqual(shellSet.size, shell.length, 'SHELL 不得包含重复缓存键');
   assert(shellSet.has('/js/navigation.js'), 'SHELL 必须包含 app.js 的 navigation.js 依赖');
@@ -495,6 +498,10 @@ function verifyShellInventory(shell) {
   assert.strictEqual(await (await versioned.staticRequest(newUrl)).text(), 'new:/js/api.js');
   assert.strictEqual(await (await versioned.staticRequest(oldUrl)).text(), 'old:/js/api.js');
   assert.strictEqual(await (await versioned.staticRequest('/js/api.js')).text(), 'new:/js/api.js');
+  assert.equal((await versioned.lifecycle('message', {type: 'SHELL_STATUS'}, true)).ready, true);
+  assert.equal((await versioned.lifecycle('message', {type: 'CLEAR_SHELL_CACHE'}, true)).ok, true);
+  assert.equal((await versioned.lifecycle('message', {type: 'SHELL_STATUS'}, true)).ready, false);
+  assert.equal((await versioned.lifecycle('message', {type: 'PRECACHE_SHELL'}, true)).ok, false);
   await versioned.lifecycle('message', { type: 'CLEAR_SHELL_CACHE' });
   assert.deepStrictEqual(await versioned.cacheStorage.keys(), ['unrelated']);
 

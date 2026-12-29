@@ -4,7 +4,7 @@
 
 'use strict';
 
-const CACHE_VERSION = 'jmw-shell-v42';
+const CACHE_VERSION = 'jmw-shell-v43';
 const ALTERNATE = CACHE_VERSION + '-alternate';
 const CONTROL = CACHE_VERSION + '-control';
 const CACHE_NAMES = [CACHE_VERSION, ALTERNATE, CONTROL];
@@ -57,7 +57,9 @@ const SHELL = [
 
 // 多标签消息共用一轮预缓存，避免相互删除/覆盖共享 staging 缓存。
 let precacheInFlight = null;
+let clearInFlight = null;
 function precache() {
+  if (clearInFlight) return clearInFlight.then(precache);
   if (!precacheInFlight) {
     precacheInFlight = populateShellCache().finally(() => { precacheInFlight = null; });
   }
@@ -169,14 +171,44 @@ self.addEventListener('activate', (event) => {
   })());
 });
 
+function clearShell() {
+  if (!clearInFlight) {
+    clearInFlight = (async () => {
+      if (precacheInFlight) await precacheInFlight.catch(() => {});
+      const removed = await Promise.allSettled(CACHE_NAMES.map(name => caches.delete(name)));
+      if (removed.some(row => row.status === 'rejected')
+          || (await caches.keys()).some(name => CACHE_NAMES.includes(name))) throw new Error('外壳未完全清理');
+    })().finally(() => { clearInFlight = null; });
+  }
+  return clearInFlight;
+}
+
+async function shellAvailable() {
+  if (!(await caches.keys()).includes(CONTROL)) return false;
+  const active = await activeName();
+  if (!(await caches.keys()).includes(active)) return false;
+  const urls = new Set((await (await caches.open(active)).keys()).map(req => req.url));
+  return SHELL.every(path => urls.has(new URL(path, self.location.origin).href));
+}
+
 self.addEventListener('message', (event) => {
   const type = event.data && event.data.type;
-  if (type === 'PRECACHE_SHELL') event.waitUntil(precache());
   if (type === 'SKIP_WAITING') self.skipWaiting();
-  if (type === 'CLEAR_SHELL_CACHE') event.waitUntil((async () => {
-    if (precacheInFlight) await precacheInFlight.catch(() => {});
-    await Promise.all(CACHE_NAMES.map((name) => caches.delete(name)));
-  })());
+  const port = event.ports?.[0];
+  if (type === 'SHELL_STATUS' && port) {
+    event.waitUntil(shellAvailable().then(
+      ready => port.postMessage({ type, ok: true, ready }),
+      () => port.postMessage({ type, ok: false }),
+    ));
+    return;
+  }
+  if (type !== 'PRECACHE_SHELL' && type !== 'CLEAR_SHELL_CACHE') return;
+  // 管理页只能操作本 worker 自己的两个外壳槽位和控制指针。旧调用方无需传回执端口。
+  const operation = type === 'PRECACHE_SHELL' ? precache() : clearShell();
+  event.waitUntil(port ? operation.then(
+    () => port.postMessage({ type, ok: true }),
+    () => port.postMessage({ type, ok: false }),
+  ) : operation);
 });
 
 function isAppEntryUrl(value) {

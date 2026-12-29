@@ -163,10 +163,74 @@ async function preferences({createTab,origin}) {
   console.log('主题同步、推荐开关、隐藏不删除、线路失败核对、深链、网格、标签模板与输入法通过');
 }
 
+async function device({createTab,origin}) {
+  const tab = await createTab(390,740);
+  const go = hash => tab.goto(origin + '/#/' + hash);
+  const setting = () => tab.evaluate(() => JSON.parse(localStorage.jmw_setting));
+  await go('security');
+  const input = tab.getByLabel('新的 PIN 或口令');
+  const save = tab.getByRole('button',{name:'保存并启用',exact:true});
+  const modal = tab.locator('.jmw-modal');
+  await input.fill('sample-local');
+  await save.click();
+  await modal.locator('input').fill('not-matched');
+  await modal.locator('.btn.primary').click();
+  assert(!((await setting()).appLockEnabled));
+  await save.click();
+  await modal.locator('input').fill('sample-local');
+  await modal.locator('.btn.primary').click();
+  await tab.waitForFunction(() => JSON.parse(localStorage.jmw_setting).appLockEnabled === true);
+  await go('backup');
+  const choose = tab.locator('.backup-page input[type=file]');
+  const restore = tab.getByRole('button',{name:'预览恢复范围'});
+  const file = { format:'jmw-backup', version:2, local:{
+    jmw_setting:JSON.stringify({theme:'dark',appLockEnabled:false,onboardingCompleted:false}),
+    jmw_search_history:'["synthetic"]',
+  } };
+  await choose.setInputFiles({ name:'local.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(file)) });
+  await restore.click();
+  await modal.locator('.danger').waitFor();
+  assert.notEqual((await setting()).theme,'dark','预览前不允许写入');
+  await tab.keyboard.press('Escape');
+  await tab.getByText(/已取消，未写入/).waitFor();
+  assert.notEqual((await setting()).theme,'dark');
+  await restore.click();
+  await modal.locator('.danger').click();
+  await tab.locator('.operation-status .btn').waitFor();
+  const options = await setting();
+  assert.equal(options.theme,'dark');
+  assert(options.appLockEnabled && options.onboardingCompleted);
+  await tab.reload();
+  const lock = tab.locator('.local-lock-overlay');
+  await lock.waitFor();
+  await tab.setViewportSize({width:667,height:320});
+  const recovery = lock.getByRole('button',{name:/清除本机全部数据/});
+  await recovery.click();
+  const field = modal.locator('input');
+  await field.focus();
+  await tab.keyboard.type('cancel-only');
+  assert.equal(await field.inputValue(),'cancel-only','灾难恢复对话框须能接收实体键盘输入');
+  await tab.keyboard.press('Escape');
+  await modal.waitFor({state:'detached'});
+  assert(await lock.isVisible());
+  assert.equal(await tab.evaluate(() => JSON.parse(localStorage.jmw_search_history)[0]),'synthetic');
+  await lock.locator('input').fill('sample-local');
+  await lock.locator('input').press('Enter');
+  await lock.waitFor({state:'hidden'});
+  await tab.locator('.backup-page').waitFor();
+  await tab.locator('.backup-page .btn.primary').click();
+  await modal.getByText('导出未加密备份？').waitFor();
+  await tab.keyboard.press('Escape');
+  await tab.getByText('已取消导出').waitFor();
+  await tab.context().close();
+  console.log('凭据二次确认、恢复预览取消、旧备份不覆盖本机锁、横屏锁定与恢复键盘通过');
+}
+
 async function run(engine) {
   await withSite(engine, async site => {
     await account(site);
     await preferences(site);
+    await device(site);
   });
 }
 

@@ -55,6 +55,62 @@ const path = require('path');
   ], [], []);
   assert.deepStrictEqual(fullWins, [{ aid: '40', name: '', chapterIds: null }]);
 
+  // 模拟旧设备：只迁移业务数据，不能迁移运行标志、验证材料或改变本机锁策略。
+  const local = new Map([
+    ['jmw_setting', JSON.stringify({ theme:'dark', appLockEnabled:true, appLockMode:'pattern',
+      appLockRequiredMethods:['pattern'], onboardingCompleted:true, unknownField:'omit' })],
+    ['jmw_lock_credential', 'test-only'],
+    ['jmw_webauthn_credential', 'test-only'],
+    ['jmw_boot_seen', '1'],
+    ['jmw_local_history', '[]'],
+    ['jmw_search_history', '["abc"]'],
+    ['jmw_reader_progress', '{}'],
+    ['jmw_future_secret', 'test-only'],
+  ]);
+  global.localStorage = {
+    get length() { return local.size; },
+    key: i => [...local.keys()][i],
+    getItem: key => local.get(key) ?? null,
+    setItem: (key, val) => local.set(key, val),
+    removeItem: key => local.delete(key),
+  };
+  const store = await import('../public/js/store.js');
+  const exported = store.exportLocalState();
+  assert.deepStrictEqual(Object.keys(exported).sort(), ['jmw_local_history','jmw_reader_progress','jmw_search_history','jmw_setting']);
+  const portable = JSON.parse(exported.jmw_setting);
+  assert.strictEqual(portable.theme, 'dark');
+  for (const name of ['appLockEnabled','appLockMode','appLockRequiredMethods','onboardingCompleted','unknownField']) {
+    assert.ok(!(name in portable), name);
+  }
+  const legacy = {
+    jmw_setting: JSON.stringify({ theme:'light', appLockEnabled:false, appLockMode:'pin', appLockRequiredMethods:[], onboardingCompleted:false }),
+    jmw_search_history:'["updated"]', jmw_lock_credential:'changed', jmw_future_secret:'changed',
+  };
+  const before = [...local];
+  assert.deepEqual(store.previewLocalState(legacy).sort(), ['搜索历史','设置'].sort());
+  assert.deepEqual([...local],before);
+  assert.throws(() => store.importLocalState({...legacy, jmw_local_history:'{}'}));
+  assert.deepEqual([...local],before,'格式检查前不能写入');
+  const save = global.localStorage.setItem;
+  global.localStorage.setItem = (key, value) => {
+    if (key === 'jmw_setting') throw new Error('quota');
+    save(key, value);
+  };
+  assert.throws(() => store.importLocalState(legacy));
+  assert.deepEqual([...local],before,'跨键写入失败要恢复原值');
+  global.localStorage.setItem = save;
+  store.importLocalState(legacy);
+  assert.strictEqual(local.get('jmw_search_history'), '["updated"]');
+  const settings = JSON.parse(local.get('jmw_setting'));
+  assert.equal(settings.theme,'light');
+  assert.equal(settings.appLockEnabled,true);
+  assert.equal(settings.appLockMode,'pattern');
+  assert.deepEqual(settings.appLockRequiredMethods,['pattern']);
+  assert.equal(settings.onboardingCompleted,true);
+  assert.equal(local.get('jmw_lock_credential'), 'test-only');
+  assert.equal(local.get('jmw_future_secret'), 'test-only');
+  console.log('portable backup, preview, local lock and write rollback pass');
+
   console.log('offline metadata restore intent all pass');
 })().catch((error) => {
   console.error(error);

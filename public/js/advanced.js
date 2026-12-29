@@ -8,7 +8,7 @@ import {
 import { icon } from './icons.js';
 import {
   setting, updateSetting, getPersonas, savePersonas, getAiSessions, saveAiSessions,
-  exportLocalState, importLocalState, SETTING_STORAGE_KEY, syncSettingFromStorage,
+  exportLocalState, importLocalState, previewLocalState, SETTING_STORAGE_KEY, syncSettingFromStorage,
 } from './store.js';
 
 const enc = new TextEncoder();
@@ -22,6 +22,7 @@ let lockOverlay = null;
 let lastClipboardValue = '';
 let autoSignInStarted = false;
 let recoveryInProgress = false;
+let recoveryDialog = null;
 let storageReconcileTimer = null;
 const lockBackgroundState = new Map();
 
@@ -322,6 +323,7 @@ function clearLocalLockCredentials() {
 
 function releaseLocalLock({ notify = true } = {}) {
   const wasLocked = locked || !!lockOverlay;
+  recoveryDialog?.close();
   locked = false;
   isolateLockBackground(false);
   lockOverlay?.remove();
@@ -346,7 +348,8 @@ function setRecoveryStatus(button, message, isError = false) {
  * 直接进入应用。所有外部清理成功前始终保留当前锁屏；失败时也不 reload。
  */
 async function recoverLocalLock(event) {
-  if (recoveryInProgress) return false;
+  if (recoveryInProgress || recoveryDialog || !locked || !lockOverlay) return false;
+  const origin = lockOverlay;
   const button = event?.currentTarget || null;
   const phrase = '清除本机全部数据';
   const typed = await promptDialog({
@@ -354,9 +357,14 @@ async function recoverLocalLock(event) {
     message: `此操作将退出 JM 账号，并永久删除当前浏览器的全部设置、历史、AI 会话、下载任务与离线正文。请输入“${phrase}”确认：`,
     placeholder: phrase,
     confirmText: '永久清除并退出',
-    sensitive: true,
+    sensitive: true, trigger: button,
+    onOpen: modal => {
+      recoveryDialog = modal;
+      modal.panel.addEventListener('keydown', e => e.stopPropagation());
+    },
   });
-  if (typed == null) return false;
+  recoveryDialog = null;
+  if (typed == null || !locked || origin !== lockOverlay) return false;
   if (typed.trim() !== phrase) {
     setRecoveryStatus(button, `确认短语不匹配；未清除任何数据，请完整输入“${phrase}”。`, true);
     return false;
@@ -567,13 +575,14 @@ function patternPad(onDone) {
 
   return h('div', { class: 'pattern-pad' }, stage, label, h('div', { class: 'setting-actions' },
     h('button', { class: 'btn', type: 'button', onclick: reset }, '重置'),
-    h('button', { class: 'btn primary', type: 'button', onclick: () => selected.length >= 4 ? onDone(selected.join('')) : toast('至少连接 4 个点') }, '确认图案')));
+    h('button', { class: 'btn primary', type: 'button', onclick: () => selected.length >= 4 ? onDone(selected.join(''), reset) : toast('至少连接 4 个点') }, '确认图案')));
 }
 
 export function securityView(root) {
   const page = h('div', { class: 'page settings-page' }, pageTitle('应用锁与隐私'));
-  const password = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', placeholder: '设置 4–128 位 PIN 或口令' });
-  const methodStatus = h('div', { class: 'hint' });
+  const password = h('input', { class: 'input', type: 'password', autocomplete: 'new-password',
+    'aria-label': '新的 PIN 或口令', placeholder: '设置 4–128 位 PIN 或口令', dataset: { clipboardPrivate: 'true' } });
+  const methodStatus = h('div', { class: 'hint', role: 'status' });
   const requiredWrap = h('div', { class: 'setting-item' });
   const enabledToggle = h('input', { type: 'checkbox', checked: !!setting.appLockEnabled });
   const refreshMethods = () => {
@@ -595,6 +604,7 @@ export function securityView(root) {
       };
       return h('label', { class: 'chip' }, input, labels[method]);
     });
+    requiredWrap.hidden = setting.appLockUnlockRule !== 'required';
     requiredWrap.replaceChildren(
       h('div', { class: 'lab' }, '全部验证时需要通过'),
       h('div', { class: 'hint', style: 'margin-bottom:8px' }, 'PIN、图案和设备验证可以同时保留；选择“全部选中方式”时逐项验证。'),
@@ -603,28 +613,39 @@ export function securityView(root) {
   };
   const credentialGroup = h('div', { class: 'setting-group' }, h('div', { class: 'setting-item' },
     h('div', { class: 'lab' }, hasLockCredential('pin') ? '更换 PIN / 口令' : '设置 PIN / 口令'), password,
-    h('button', { class: 'btn', style: 'margin-top:8px', onclick: async () => {
+    h('button', { class: 'btn', style: 'margin-top:8px', type: 'button', onclick: async event => {
+      const button = event.currentTarget;
+      const value = password.value;
+      if (value.length < 4 || value.length > 128) { password.focus(); return toast('凭据长度必须为 4–128 位'); }
+      const repeat = await promptDialog({ title: '确认新的 PIN 或口令', type: 'password', sensitive: true,
+        placeholder: '请再次输入', autocomplete: 'new-password', confirmText: '保存并启用' });
+      if (repeat == null || locked || !button.isConnected) return;
+      if (repeat !== value) { password.select(); return toast('两次输入不一致，未保存'); }
+      button.disabled = true;
       try {
-        await saveLockSecret(password.value, 'pin');
+        await saveLockSecret(value, 'pin');
         updateSetting({ appLockEnabled: true, appLockMode: 'pin' });
         enabledToggle.checked = true; password.value = ''; refreshMethods();
         toast(hasLockCredential('pattern') ? 'PIN 已保存，并保留已有图案' : 'PIN 应用锁已启用');
       }
       catch (error) { toast(error.message); }
+      finally { button.disabled = false; }
     } }, '保存并启用')));
-  const patternGroup = h('div', { class: 'setting-group' }, h('div', { class: 'setting-item' },
-    h('div', { class: 'lab' }, hasLockCredential('pattern') ? '更换图案锁' : '设置图案锁'), patternPad(async (secret) => {
+  const patternGroup = h('details', { class: 'setting-group disclosure lock-pattern' },
+    h('summary', null, hasLockCredential('pattern') ? '更换图案锁' : '设置图案锁', icon('chevron-down', 16)), patternPad(async (secret, reset) => {
       try {
         await saveLockSecret(secret, 'pattern'); updateSetting({ appLockEnabled: true, appLockMode: 'pattern' });
         enabledToggle.checked = true; refreshMethods();
+        reset();
+        patternGroup.open = false;
         toast(hasLockCredential('pin') ? '图案已保存，并保留已有 PIN' : '图案锁已启用');
       } catch (error) { toast(error.message); }
-    })));
+    }));
   const biometric = h('button', { class: 'btn', onclick: async () => {
     try { await registerBiometric(); updateSetting({ appLockUseBiometric: true }); biometricToggle.checked = true; refreshMethods(); toast('设备生物识别已注册'); }
     catch (error) { toast(error.message); }
   } }, '注册设备生物识别');
-  const rule = h('select', { class: 'input' },
+  const rule = h('select', { class: 'input', 'aria-label': '解锁规则' },
     h('option', { value: 'any', selected: setting.appLockUnlockRule !== 'required' }, '任一方式通过'),
     h('option', { value: 'required', selected: setting.appLockUnlockRule === 'required' }, '全部选中方式都通过'));
   rule.onchange = () => {
@@ -659,15 +680,17 @@ export function securityView(root) {
     h('div', null, h('div', { class: 'lab' }, '启用应用锁'),
       h('div', { class: 'hint' }, '访问口令是服务器级保护；这里是当前浏览器的个人锁。')),
     enabledToggle);
-  const options = h('div', { class: 'setting-group' },
+  const status = h('div', { class: 'setting-group' },
     h('div', { class: 'setting-item' }, enabledRow, methodStatus),
     h('div', { class: 'setting-item' }, toggleRow('离开页面后重新锁定', 'appLockOnHidden')),
+    h('div', { class: 'setting-item' }, toggleRow('隐私伪装模式', 'privacyMode', '失焦时遮盖内容并使用中性页面标题。')));
+  const options = h('div', { class: 'setting-group' },
+    h('div', { class: 'setting-item' }, biometric),
     h('div', { class: 'setting-item' }, h('label', { class: 'setting-row toggle-row' },
       h('div', null, h('div', { class: 'lab' }, '启用设备生物识别'), h('div', { class: 'hint' }, '需要先在本浏览器注册设备验证。')), biometricToggle)),
     h('div', { class: 'setting-item setting-row' }, h('div', { class: 'lab' }, '解锁规则'), rule),
     requiredWrap,
-    h('div', { class: 'setting-item' }, toggleRow('隐私伪装模式', 'privacyMode', '失焦时遮盖内容并使用中性页面标题。')),
-    h('div', { class: 'setting-item' }, biometric),
+
     h('button', { class: 'setting-item btn ghost', style: 'color:var(--danger);width:100%;text-align:left', onclick: async () => {
       const ok = await confirmDialog({
         title: '清除所有锁定凭据',
@@ -683,7 +706,7 @@ export function securityView(root) {
   const cryptoWarning = hasSecureCrypto() ? null : h('div', {
     class: 'error-box', role: 'status',
   }, '当前连接没有可用的 Web Crypto。应用锁和加密备份需要 HTTPS（localhost 除外）。');
-  page.append(...[cryptoWarning, credentialGroup, patternGroup, options].filter(Boolean));
+  page.append(...[cryptoWarning, status, credentialGroup, patternGroup, options].filter(Boolean));
   root.append(page);
 }
 
@@ -724,7 +747,7 @@ async function showLockGate({ forceRecovery = false } = {}) {
   const visible = setting.appLockUnlockRule === 'required' ? required : configured;
   const unavailable = required.filter((method) => method === 'biometric' && !biometricReady);
   const pinInput = visible.includes('pin')
-    ? h('input', { class: 'input', type: 'password', autocomplete: 'current-password', placeholder: '输入 PIN 或口令' }) : null;
+    ? h('input', { class: 'input', type: 'password', autocomplete: 'current-password', 'aria-label': 'PIN 或口令', placeholder: '输入 PIN 或口令' }) : null;
   const lockStatus = h('div', { class: 'hint', role: 'status', 'aria-live': 'polite' });
   const passed = new Set();
   let unlocking = false;
@@ -801,7 +824,9 @@ async function showLockGate({ forceRecovery = false } = {}) {
       lockStatus,
       h('button', { class: 'btn ghost block', type: 'button', style: 'color:var(--danger)', onclick: recoverLocalLock },
         '无法解锁？清除本机全部数据并退出账号')));
-  pinInput?.addEventListener('keydown', (event) => { if (event.key === 'Enter') unlock('pin'); });
+  pinInput?.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && !event.repeat) unlock('pin');
+  });
   document.body.append(lockOverlay);
   isolateLockBackground(true);
   lockOverlay.addEventListener('keydown', (event) => {
@@ -862,18 +887,21 @@ async function decryptBackup(value, password) {
 }
 
 function downloadJson(value, name) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
+  const blob = new Blob([JSON.stringify(value)], { type: 'application/json' });
+  if (blob.size > 20 * 1024 * 1024) throw new Error('文件超过恢复上限 20 MiB，未生成无法恢复的备份');
+  const url = URL.createObjectURL(blob);
   const link = h('a', { href: url, download: name }); document.body.append(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-async function rebuildOfflineDownloads(requests) {
+async function rebuildOfflineDownloads(requests, active) {
   const list = Array.isArray(requests) ? requests.slice(0, 1000) : [];
   if (!list.length) return { queued: 0, failed: 0 };
   const { downloads } = await import('./downloads.js');
   await downloads.ready;
   let queued = 0; let failed = 0;
   for (const request of list) {
+    if (!active()) break;
     const aid = String(request?.aid || '').trim();
     if (!/^\d{1,24}$/.test(aid)) { failed++; continue; }
     let chapterIds = null;
@@ -897,79 +925,127 @@ async function rebuildOfflineDownloads(requests) {
 }
 
 export function backupView(root) {
-  const page = h('div', { class: 'page settings-page' }, pageTitle('备份与恢复'));
-  const password = h('input', { class: 'input', type: 'password', placeholder: '可选：备份加密口令', autocomplete: 'new-password' });
-  const file = h('input', { class: 'input', type: 'file', accept: 'application/json,.json' });
-  const rebuildQueue = h('input', { type: 'checkbox', checked: true });
-  const restoreStatus = h('div', { class: 'hint', role: 'status', 'aria-live': 'polite' });
-  page.append(h('div', { class: 'setting-group' }, h('div', { class: 'setting-item' },
-    h('div', { class: 'lab' }, '导出本地数据'), h('div', { class: 'hint' }, '包含设置、阅读/搜索历史、AI 会话、人格及离线缓存元数据；不会导出 JM 登录 Cookie、应用锁凭据或 WebAuthn 标识。'), password,
-    h('button', { class: 'btn primary', style: 'margin-top:10px', onclick: async () => {
-      try {
-        let offline = null;
-        try { offline = await (await import('./offline.js')).exportOfflineMetadata?.(); } catch (_) {}
-        const payload = { format: 'jmw-backup', version: 2, createdAt: new Date().toISOString(), local: exportLocalState(), offline };
-        const output = password.value ? await encryptBackup(payload, password.value) : payload;
-        downloadJson(output, `jm-web-backup-${new Date().toISOString().slice(0, 10)}.json`);
-      } catch (error) { toast('导出失败：' + error.message); }
-    } }, '导出备份'))),
-    h('div', { class: 'setting-group' }, h('div', { class: 'setting-item' },
-      h('div', { class: 'lab' }, '恢复备份'),
-      h('div', { class: 'hint' }, '备份不包含图片正文；可根据原有整本/选章记录重新建立下载队列。'), file,
+  const page = h('div', { class: 'page settings-page backup-page' }, pageTitle('备份与恢复'));
+  const active = () => page.isConnected && !locked;
+  const password = h('input', { class: 'input', type: 'password', 'aria-label': '备份加密口令',
+    placeholder: '可选：备份加密口令', autocomplete: 'new-password', dataset: { clipboardPrivate: 'true' } });
+  const file = h('input', { class: 'input', type: 'file', 'aria-label': '选择备份文件', accept: 'application/json,.json' });
+  const rebuild = h('input', { type: 'checkbox', 'aria-label': '恢复后询问是否重建下载任务' });
+  const exportStatus = h('div', { class: 'operation-status', role: 'status' });
+  const restoreStatus = h('div', { class: 'operation-status', role: 'status' });
+  const save = h('button', { class: 'btn primary', type: 'button', onclick: exportFile }, '导出备份');
+  const review = h('button', { class: 'btn', type: 'button', onclick: reviewFile }, '预览恢复范围');
+  function working(busy) {
+    save.disabled = review.disabled = password.disabled = file.disabled = rebuild.disabled = busy;
+  }
+
+  async function exportFile() {
+    working(true);
+    exportStatus.textContent = '正在读取本机数据…';
+    const secret = password.value;
+    try {
+      if (!secret && !await confirmDialog({
+        title: '导出未加密备份？', confirmText: '导出未加密文件', danger: true,
+        message: '文件可能含有阅读、搜索记录和 AI 对话。任何拿到文件的人都能读取，可取消后设置加密口令。',
+      })) { exportStatus.textContent = '已取消导出'; return; }
+      if (!active()) return;
+      let offline = null;
+      try { offline = await (await import('./offline.js')).exportOfflineMetadata(); }
+      catch (_) {
+        if (!active()) return;
+        if (!await confirmDialog({ title: '离线目录读取失败', message: '仅导出本机偏好和记录，不包含离线作品目录。',
+          confirmText: '仅导出本机数据' })) { exportStatus.textContent = '已取消导出'; return; }
+      }
+      if (!active()) return;
+      const local = exportLocalState();
+      previewLocalState(local);
+      const payload = { format: 'jmw-backup', version: 2, createdAt: new Date().toISOString(), local, offline };
+      const output = secret ? await encryptBackup(payload, secret) : payload;
+      if (!active()) return;
+      downloadJson(output, `jm-web-backup-${new Date().toISOString().slice(0, 10)}.json`);
+      exportStatus.textContent = '已请求下载' + (secret ? '加密' : '未加密') + '备份' + (offline ? '，包含离线目录。' : '，不含离线目录。');
+      password.value = '';
+    } catch (error) { exportStatus.textContent = '导出失败：' + (error instanceof SyntaxError ? '本机记录格式异常' : error.message); }
+    finally { working(false); }
+  }
+
+  async function reviewFile() {
+    const source = file.files?.[0];
+    if (!source) { file.focus(); restoreStatus.textContent = '请先选择备份文件。'; return; }
+    const askRebuild = rebuild.checked;
+    working(true);
+    let progress = '';
+    restoreStatus.textContent = '正在核对文件，尚未写入…';
+    try {
+      if (source.size > 20 * 1024 * 1024) throw new Error('备份文件超过 20 MiB');
+      let payload = JSON.parse(await source.text());
+      if (!active()) return;
+      if (payload?.encrypted) {
+        const pass = await promptDialog({
+          title: '输入备份解密口令', message: '仅在本机解密并预览，确认后才会写入。',
+          type: 'password', autocomplete: 'current-password', placeholder: '备份加密口令',
+          confirmText: '解密并预览', sensitive: true,
+        });
+        if (pass == null) { restoreStatus.textContent = '已取消恢复'; return; }
+        if (!active()) return;
+        payload = await decryptBackup(payload, pass);
+      }
+      if (payload?.format !== 'jmw-backup' || !payload.local || ![1, 2].includes(Number(payload.version ?? 1))) {
+        throw new Error('不是支持的 JM Web 备份');
+      }
+      const names = previewLocalState(payload.local);
+      const offline = payload.offline && await import('./offline.js');
+      const scope = offline && offline.previewOfflineMetadata(payload.offline);
+      if (!names.length && !scope?.albums && !scope?.chapters && !scope?.requests) throw new Error('备份没有可恢复的记录');
+      if (!active()) return;
+      const accept = await confirmDialog({
+        title: '确认恢复范围', danger: true, confirmText: '确认恢复',
+        message: [
+          names.length ? '将替换本机的' + names.join('、') + '。' : '',
+          scope ? `离线目录含 ${scope.albums} 本、${scope.chapters} 话，仅补充缺少的记录，不覆盖现有章节。` : '',
+          '不修改登录信息和本机锁，也不会自动下载图片。',
+        ].join(''),
+      });
+      if (!accept) { restoreStatus.textContent = '已取消，未写入任何数据。'; return; }
+      if (!active()) return;
+      restoreStatus.textContent = '正在恢复，请留在本页…';
+      const result = offline ? await offline.importOfflineMetadata(payload.offline) : null;
+      if (result) progress = `已补充 ${result.albums} 本、${result.chapters} 话目录。`;
+      if (!active()) return;
+      const applied = importLocalState(payload.local);
+      progress += `已恢复 ${applied} 组本机数据。`;
+      syncSettingFromStorage(localStorage.getItem(SETTING_STORAGE_KEY));
+      const requests = result?.restoreRequests || [];
+      if (active() && askRebuild && requests.length) {
+        const accepted = await confirmDialog({
+          title: '重建离线下载队列', confirmText: '重建下载队列',
+          message: `将联网下载 ${requests.length} 本作品（含 ${requests.filter(row => !row.chapterIds).length} 本整本任务），可能使用较多流量和空间。`,
+        });
+        if (accepted && active()) {
+          restoreStatus.textContent = `正在重建 ${requests.length} 个下载任务…`;
+          const queue = await rebuildOfflineDownloads(requests, active);
+          progress += `已入队 ${queue.queued} 个，失败 ${queue.failed} 个。`;
+        } else progress += '未重建下载队列。';
+      }
+      file.value = '';
+      restoreStatus.replaceChildren(h('span', null, progress),
+        h('button', { class: 'btn', type: 'button', onclick: () => location.reload() }, '刷新页面'));
+    } catch (error) {
+      const reason = error instanceof SyntaxError ? '文件格式不正确' : error.message;
+      restoreStatus.textContent = progress ? progress + '后续步骤未完成：' + reason : '无法恢复：' + reason;
+    } finally { working(false); }
+  }
+  page.append(
+    h('section', { class: 'setting-group' }, h('div', { class: 'setting-item' },
+      h('h2', { class: 'lab' }, '导出本机数据'),
+      h('p', { class: 'hint' }, '设置、阅读和搜索记录、AI 对话和人格、离线作品目录。不含图片正文、登录信息及应用锁凭据。'),
+      password, h('div', { class: 'setting-actions' }, save), exportStatus)),
+    h('section', { class: 'setting-group' }, h('div', { class: 'setting-item' },
+      h('h2', { class: 'lab' }, '从备份恢复'),
+      h('p', { class: 'hint' }, '选择本机 JSON 文件（最多 20 MiB）。确认前只核对范围。'), file,
       h('label', { class: 'setting-row toggle-row restore-option' },
-        h('div', null, h('div', { class: 'lab' }, '自动重建下载任务'),
-          h('div', { class: 'hint' }, '恢复离线目录后，按原有整本或选章记录重新加入队列。')),
-        rebuildQueue),
-      h('button', { class: 'btn', style: 'margin-top:10px', onclick: async (event) => {
-        const button = event.currentTarget;
-        try {
-          if (!file.files?.[0]) throw new Error('请选择备份文件');
-          if (file.files[0].size > 20 * 1024 * 1024) throw new Error('备份文件过大');
-          button.disabled = true;
-          restoreStatus.textContent = '正在验证并恢复备份…';
-          let payload = JSON.parse(await file.files[0].text());
-          if (payload.encrypted) {
-            const pass = await promptDialog({
-              title: '输入备份解密口令',
-              message: '该备份已使用 AES-GCM 加密，请输入导出备份时设置的口令。',
-              type: 'password',
-              autocomplete: 'current-password',
-              placeholder: '备份加密口令',
-              confirmText: '解密并恢复',
-              sensitive: true,
-            });
-            if (pass == null) { restoreStatus.textContent = '已取消恢复'; return; }
-            payload = await decryptBackup(payload, pass);
-          }
-          if (payload.format !== 'jmw-backup' || !payload.local) throw new Error('不是有效的 JM Web 备份');
-          let offlineResult = { albums: 0, chapters: 0, restoreRequests: [] };
-          if (payload.offline) offlineResult = await (await import('./offline.js')).importOfflineMetadata(payload.offline);
-          importLocalState(payload.local);
-          syncSettingFromStorage(localStorage.getItem(SETTING_STORAGE_KEY));
-          let queueResult = { queued: 0, failed: 0 };
-          const requests = offlineResult.restoreRequests || [];
-          if (rebuildQueue.checked && requests.length) {
-            const accepted = await confirmDialog({
-              title: '重建离线下载队列',
-              message: `备份记录了 ${requests.length} 部离线漫画。恢复后将重新加入下载队列并开始续传，是否继续？`,
-              confirmText: '重建下载队列',
-            });
-            if (accepted) {
-              restoreStatus.textContent = `正在重建 ${requests.length} 个下载任务…`;
-              queueResult = await rebuildOfflineDownloads(requests);
-            }
-          }
-          const queueMessage = queueResult.queued || queueResult.failed
-            ? `，已重建 ${queueResult.queued} 个下载任务${queueResult.failed ? `，${queueResult.failed} 个失败` : ''}` : '';
-          restoreStatus.textContent = `恢复完成：${offlineResult.albums} 本、${offlineResult.chapters} 章元数据${queueMessage}。`;
-          toast('恢复完成，正在刷新'); setTimeout(() => location.reload(), 1200);
-        } catch (error) {
-          restoreStatus.textContent = '恢复失败：' + error.message;
-          toast('恢复失败：' + error.message);
-        } finally {
-          if (button.isConnected) button.disabled = false;
-        }
-      } }, '恢复并刷新'), restoreStatus)));
+        h('span', null, '恢复后询问是否重建下载任务'), rebuild),
+      h('div', { class: 'setting-actions' }, review), restoreStatus)));
   root.append(page);
 }
 
@@ -1871,32 +1947,100 @@ export function extractCodeView(root) {
 }
 
 export async function cacheView(root) {
-  const page = h('div', { class: 'page settings-page' }, pageTitle('缓存维护'), loadingBox()); root.append(page);
-  const render = async () => {
-    let estimate = {}; try { estimate = await navigator.storage?.estimate?.() || {}; } catch (_) {}
-    const fmt = (n) => `${((Number(n) || 0) / 1024 / 1024).toFixed(1)} MiB`;
-    const integrityMode = h('select', { class: 'input' },
-      h('option', { value: 'off', selected: setting.cacheIntegrityCheckMode === 'off' }, '关闭（默认）'),
-      h('option', { value: 'partial', selected: setting.cacheIntegrityCheckMode === 'partial' }, '部分：资料、封面与章节配置'),
-      h('option', { value: 'full', selected: setting.cacheIntegrityCheckMode === 'full' }, '完全：再检查每一页图片'));
-    integrityMode.onchange = () => updateSetting({ cacheIntegrityCheckMode: integrityMode.value });
-    page.replaceChildren(pageTitle('缓存维护'), h('div', { class: 'setting-group' },
-      h('div', { class: 'setting-item' }, h('div', { class: 'lab' }, '浏览器存储'), h('div', { class: 'hint' }, `已用 ${fmt(estimate.usage)} / 配额 ${fmt(estimate.quota)}`)),
-      h('label', { class: 'setting-item setting-row' }, h('div', null, h('div', { class: 'lab' }, '进入下载中心时自动检查'), h('div', { class: 'hint' }, '部分检查较快；完全检查会逐页读取 IndexedDB Blob。')), integrityMode),
-      h('button', { class: 'setting-item btn ghost', onclick: async () => { try { const mod = await import('./offline.js'); const result = await mod.checkOfflineIntegrity?.({ mode: 'full' }); toast(result?.message || '完整性检查完成'); } catch (error) { toast(error.message); } } }, '立即执行完全检查'),
-      h('button', { class: 'setting-item btn ghost', onclick: async () => { const keys = await caches.keys(); await Promise.all(keys.map((x) => caches.delete(x))); toast('图片与静态缓存已清理'); render(); } }, '清理 Cache Storage'),
-      h('button', { class: 'setting-item btn ghost', style: 'color:var(--danger)', onclick: async () => {
-        const ok = await confirmDialog({
-          title: '删除全部离线漫画',
-          message: '确定停止所有下载任务并删除全部本地离线漫画吗？此操作不可恢复。',
-          confirmText: '全部删除',
-          danger: true,
-        });
-        if (!ok) return;
-        try { await (await import('./downloads.js')).downloads.clearAll(); toast('下载任务与离线漫画已删除'); render(); } catch (error) { toast(error.message); }
-      } }, icon('trash-2', 16), '删除全部离线漫画')));
+  const page = h('div', { class: 'page settings-page storage-page' }, pageTitle('存储与缓存'), loadingBox());
+  root.append(page);
+  const offline = await import('./offline.js');
+  if (!page.isConnected) return;
+  const fm = n => Number.isFinite(n) ? (n / 1048576).toFixed(1) + ' MiB' : '未知';
+  const metrics = h('div', { class: 'setting-item storage-summary', role: 'status' });
+  const startup = h('p', { class: 'hint', role: 'status' });
+  const integrityMode = h('select', { class: 'input', 'aria-label': '进入离线页时自动检查' },
+    h('option', { value: 'off', selected: setting.cacheIntegrityCheckMode === 'off' }, '关闭'),
+    h('option', { value: 'partial', selected: setting.cacheIntegrityCheckMode === 'partial' }, '检查目录和封面'),
+    h('option', { value: 'full', selected: setting.cacheIntegrityCheckMode === 'full' }, '逐页检查图片'));
+  integrityMode.onchange = () => updateSetting({ cacheIntegrityCheckMode: integrityMode.value });
+  let count = '';
+  let request = 0;
+  async function summary() {
+    const seq = ++request;
+    try {
+      const [estimate, albums] = await Promise.all([offline.getOfflineStorageEstimate(), offline.listOfflineAlbums()]);
+      if (!page.isConnected || request !== seq) return;
+      count = albums.length + ' 本 · ' + fm(estimate.offlineBytes);
+      metrics.replaceChildren(h('strong', null, count),
+        h('div', { class: 'hint' }, '本机离线作品 · ' + (estimate.persistent ? '已持久保存' : '由浏览器管理')),
+        h('div', { class: 'hint' }, '本站存储总计 ' + fm(estimate.browserUsage) + ' / 配额 ' + fm(estimate.browserQuota)));
+    } catch (_) {
+      if (request !== seq) return;
+      count = '';
+      metrics.replaceChildren(errorBox('无法读取本机存储', summary));
+    }
+  }
+  async function inspectShell() {
+    try {
+      const state = await offline.shellCommand('SHELL_STATUS');
+      startup.textContent = state.ready ? '已准备断网启动。' : '离线启动尚未就绪。';
+    } catch (_) { startup.textContent = '无法确认外壳状态，请联网刷新核对。'; }
+  }
+  const buttons = [];
+  let busy = false;
+  function action(label, operation, { danger = false, impact } = {}) {
+    const status = h('div', { class: 'operation-status', role: 'status' });
+    const button = h('button', { class: 'btn' + (danger ? ' destructive' : ''), type: 'button',
+      onclick: async () => {
+        if (busy) return;
+        busy = true;
+        try {
+          if (impact && !await confirmDialog({
+            title: label + '？', message: impact(), confirmText: label, trigger: button, danger,
+          })) return;
+          if (!page.isConnected || locked) return;
+          for (const other of buttons) other.setAttribute('aria-disabled', 'true');
+          status.textContent = '处理中…';
+          status.textContent = await operation();
+          await summary();
+        } catch (error) {
+          status.textContent = '操作未确认：' + (error.message || '请刷新核对');
+        } finally {
+          busy = false;
+          for (const other of buttons) other.removeAttribute('aria-disabled');
+        }
+      },
+    }, label);
+    buttons.push(button);
+    return h('div', { class: 'storage-action' }, button, status);
+  }
+  const shell = type => async () => {
+    try {
+      await offline.shellCommand(type);
+      return type === 'PRECACHE_SHELL' ? '外壳已重新下载并校验。' : '已清理离线外壳，作品保留。';
+    } finally { await inspectShell(); }
   };
-  render();
+  page.replaceChildren(pageTitle('存储与缓存'),
+    h('section', { class: 'setting-group' }, metrics,
+      h('div', { class: 'setting-item' },
+        h('label', { class: 'setting-row' }, h('span', { class: 'lab' }, '进入离线页时自动检查'), integrityMode),
+        h('p', { class: 'hint' }, '逐页检查会读取本机原件，可能需要较长时间。'),
+        h('div', { class: 'setting-actions' },
+          action('完整检查', async () => (await offline.checkOfflineIntegrity({ mode: 'full' })).message),
+          h('a', { href: '#/downloads', class: 'btn' }, '管理离线作品')))),
+    h('section', { class: 'setting-group' }, h('div', { class: 'setting-item' },
+      h('h2', { class: 'lab' }, '离线启动外壳'), startup,
+      h('p', { class: 'hint' }, '只含启动所需的页面和程序文件，与离线漫画分开保存。'),
+      h('div', { class: 'setting-actions' },
+        action('重新准备', shell('PRECACHE_SHELL')),
+        action('清理离线外壳', shell('CLEAR_SHELL_CACHE'), { danger: true,
+          impact: () => '清理后可能无法断网启动。离线作品、下载任务和历史不会删除，请在下次断网前重新准备。' })))),
+    h('section', { class: 'setting-group' }, h('div', { class: 'setting-item' },
+      h('h2', { class: 'lab' }, '删除本机原件'),
+      h('p', { class: 'hint' }, '将停止下载并删除所有离线图片。备份只含目录，不能恢复原图。'),
+      action('删除全部离线漫画', async () => {
+        const { downloads } = await import('./downloads.js');
+        if (!page.isConnected || locked) return '操作已取消';
+        if (await downloads.clearAll() !== true) throw new Error('有其他清理操作正在进行，请稍后核对');
+        return '下载任务和离线作品已删除。';
+      }, { danger: true, impact: () => `确定停止所有下载任务并永久删除本机离线漫画${count ? '（' + count + '）' : ''}吗？无法撤销。` }))));
+  await Promise.all([summary(), inspectShell()]);
 }
 
 export async function aboutView(root, _m, _q, ctx) {
@@ -2153,7 +2297,9 @@ function installAdvancedRuntimeListeners() {
   });
   window.addEventListener('keydown', (event) => {
     if (!locked) return;
-    if (lockOverlay && typeof Node !== 'undefined' && event.target instanceof Node && lockOverlay.contains(event.target)) return;
+    // 灾难恢复是锁屏自己创建的受控对话框。只让这一个面板接收按键，背景页面保持隔离。
+    const foreground = recoveryDialog?.panel || lockOverlay;
+    if (foreground && typeof Node !== 'undefined' && event.target instanceof Node && foreground.contains(event.target)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);

@@ -268,6 +268,37 @@ async function run(chromium) {
     await atPage(3);
     console.log('按钮空格、系统快捷键、切章刷新与显式深链通过');
 
+    // 真实 SW 和 IndexedDB：恢复旧目录不得覆盖现有页数，也不能把无正文记录变成可读。
+    const scope = await page.evaluate(async () => {
+      const off = await import('/js/offline.js');
+      const old = { format:'jmw-offline-metadata', version:1,
+        albums:[{aid:'7',name:'old'}, {aid:'10',name:'restored'}],
+        chapters:[{aid:'7',photoId:'701',imageCount:999}, {aid:'10',photoId:'1001',imageCount:8,complete:true}],
+      };
+      const preview = off.previewOfflineMetadata(old);
+      const missing = await off.getOfflineAlbum('10');
+      const row = await off.importOfflineMetadata(old);
+      await caches.open('unrelated');
+      return {preview, untouched:!missing, added:[row.albums,row.chapters],
+        ready:await off.hasOfflineChapter('7','701'), empty:await off.hasOfflineChapter('10','1001')};
+    });
+    assert.deepEqual(scope, {preview:{albums:2,chapters:2,requests:2},untouched:true,added:[1,1],ready:true,empty:false});
+    await open('#/cache');
+    const storage = select('.storage-page');
+    await storage.getByText('已准备断网启动。').waitFor();
+    await storage.getByText('删除全部离线漫画').click();
+    await select('.jmw-modal .danger').waitFor();
+    await page.keyboard.press('Escape');
+    await storage.getByText('清理离线外壳').click();
+    await select('.jmw-modal .danger').click();
+    await storage.getByText('已清理离线外壳，作品保留。').waitFor();
+    assert(await page.evaluate(async () => (await caches.keys()).includes('unrelated')));
+    assert(await page.evaluate(async () => (await import('/js/offline.js')).hasOfflineChapter('7','701')));
+    await storage.getByText('重新准备').click();
+    await storage.getByText('外壳已重新下载并校验。').waitFor();
+    await storage.getByText('已准备断网启动。').waitFor();
+    console.log('离线目录旧版合并、外壳单独清理与重新校验、原件及无关缓存保留通过');
+
     state.blocked = true;
     await page.close();
     page = await ctx.newPage();

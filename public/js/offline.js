@@ -526,41 +526,32 @@ export async function exportOfflineMetadata() {
   };
 }
 
-export async function importOfflineMetadata(payload) {
+function offlineRestorePlan(payload) {
   const version = Number(payload?.version);
   if (!payload || payload.format !== 'jmw-offline-metadata' || ![1, 2].includes(version)) {
-    throw new Error('离线缓存元数据格式不受支持');
+    throw new Error('离线目录格式不受支持');
   }
-  const albums = Array.isArray(payload.albums) ? payload.albums.slice(0, 5000) : [];
-  const chapters = Array.isArray(payload.chapters) ? payload.chapters.slice(0, 50_000) : [];
-  let importedAlbums = 0; let importedChapters = 0;
-  for (const album of albums) {
-    const aid = backupId(album?.aid);
-    if (!aid || typeof album !== 'object' || Array.isArray(album)) continue;
-    const existing = await getOfflineAlbum(aid);
-    await putOfflineAlbum({
-      ...album,
-      aid,
-      coverBlob: existing && existing.coverBlob,
-      complete: Boolean(existing && existing.complete),
-      totalBytes: Number(existing && existing.totalBytes || 0),
-      totalImages: Number(existing && existing.totalImages || 0),
-      downloadedChapters: (existing && existing.downloadedChapters) || [],
-    });
-    importedAlbums++;
+  const { albums = [], chapters = [] } = payload;
+  if (!Array.isArray(albums) || !Array.isArray(chapters) || albums.length > 5000 || chapters.length > 50_000) {
+    throw new Error('离线目录格式或数量超出限制');
   }
-  for (const chapter of chapters) {
-    const aid = backupId(chapter?.aid); const photoId = backupId(chapter?.photoId);
-    if (!aid || !photoId || typeof chapter !== 'object' || Array.isArray(chapter)) continue;
-    const existing = await getOfflineChapter(aid, photoId);
-    await putOfflineChapter({
-      ...chapter,
-      aid,
-      photoId,
-      complete: Boolean(existing && existing.complete),
-      totalBytes: Number(existing && existing.totalBytes || 0),
+  const books = new Map();
+  const parts = new Map();
+  const now = Date.now();
+  for (const row of albums) {
+    const aid = backupId(row?.aid);
+    if (!aid || !row || typeof row !== 'object' || Array.isArray(row)) throw new Error('离线作品编号异常');
+    const { coverBlob, ...album } = row;
+    books.set(aid, {
+      ...album, aid, complete: false, totalBytes: 0, totalImages: 0, downloadedChapters: [],
+      createdAt: now, updatedAt: now,
     });
-    importedChapters++;
+  }
+  for (const row of chapters) {
+    const aid = backupId(row?.aid); const photoId = backupId(row?.photoId);
+    if (!aid || !photoId || !row || typeof row !== 'object' || Array.isArray(row)) throw new Error('离线章节编号异常');
+    const key = chapterKey(aid, photoId);
+    parts.set(key, { ...row, key, aid, photoId, complete: false, totalBytes: 0, updatedAt: now });
   }
   const sourceRequests = version >= 2 && Array.isArray(payload.restoreRequests)
     ? payload.restoreRequests.slice(0, RESTORE_REQUEST_LIMIT).filter((item) => item
@@ -577,7 +568,39 @@ export async function importOfflineMetadata(payload) {
     name: String(sourceRequests.find((item) => backupId(item?.aid) === request.aid)?.name
       || request.name || '').slice(0, 300),
   }));
-  return { albums: importedAlbums, chapters: importedChapters, restoreRequests };
+  return { books, parts, restoreRequests };
+}
+
+export function previewOfflineMetadata(payload) {
+  const { books, parts, restoreRequests } = offlineRestorePlan(payload);
+  return { albums: books.size, chapters: parts.size, requests: restoreRequests.length };
+}
+
+export async function importOfflineMetadata(payload) {
+  const { books, parts, restoreRequests } = offlineRestorePlan(payload);
+  const result = { albums: 0, chapters: 0, restoreRequests };
+  if (!books.size && !parts.size) return result;
+  // 两张目录表共用短事务；不读取图片，不覆盖任何已存在的记录或同时完成的下载。
+  // 旧实现即便保留 complete 标志，也会写坏当前副本自己的页数与解码参数。
+  const db = await openOfflineDB();
+  const tx = db.transaction([STORE_ALBUMS, STORE_CHAPTERS], 'readwrite');
+  const done = transactionDone(tx);
+  const addMissing = (storeName, map, field) => {
+    if (!map.size) return;
+    const store = tx.objectStore(storeName);
+    const request = store.getAllKeys();
+    request.onsuccess = () => {
+      try {
+        for (const key of request.result) map.delete(key);
+        for (const record of map.values()) store.add(record);
+        result[field] = map.size;
+      } catch (_) { tx.abort(); }
+    };
+  };
+  addMissing(STORE_ALBUMS, books, 'albums');
+  addMissing(STORE_CHAPTERS, parts, 'chapters');
+  await done;
+  return result;
 }
 
 /**
@@ -737,6 +760,29 @@ export async function precacheOfflineShell() {
   if (!worker) return false;
   worker.postMessage({ type: 'PRECACHE_SHELL' });
   return true;
+}
+
+/** 管理动作需要实际存储回执。旧外壳不支持回执时，不能把超时当成功。 */
+export async function shellCommand(type) {
+  if (!['PRECACHE_SHELL', 'CLEAR_SHELL_CACHE', 'SHELL_STATUS'].includes(type)) throw new Error('未知外壳操作');
+  const worker = globalThis.navigator?.serviceWorker?.controller;
+  if (!worker || typeof MessageChannel !== 'function') throw new Error('当前页面尚未启用离线启动，请在联网时重新打开。');
+  return new Promise((resolve, reject) => {
+    const channel = new MessageChannel();
+    const finish = (result, error) => {
+      clearTimeout(timer);
+      channel.port1.close();
+      if (error) reject(error); else resolve(result);
+    };
+    const timer = setTimeout(() => finish(null, new Error('未收到离线服务回执，请刷新核对。')),
+      type === 'SHELL_STATUS' ? 2500 : 30_000);
+    channel.port1.onmessage = ({ data }) => {
+      if (data?.type !== type || !data.ok) finish(null, new Error('离线操作未完成，请检查网络或浏览器存储。'));
+      else finish(data);
+    };
+    try { worker.postMessage({ type }, [channel.port2]); }
+    catch (error) { finish(null, error); }
+  });
 }
 
 export function ensureOfflineStyles() {

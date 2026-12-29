@@ -1948,6 +1948,19 @@ body.reading #main { padding: 0; }
 .settings-footnote { text-align: center; color: var(--text-2); font-size: 12px; padding: 20px 0 8px; line-height: 1.65; }
 .log-actions { margin: 0 0 12px; }
 .extract-actions { margin: 12px 0; }
+.setting-item h2.lab { margin: 0 0 6px; font-size: 16px; }
+.lock-pattern { padding: 0 16px; }
+.lock-pattern[open] { padding-bottom: 16px; }
+.backup-page .input, .operation-status:not(:empty) { margin-top: 12px; }
+.operation-status { font-size: 14px; line-height: 1.55; color: var(--text-2); overflow-wrap: anywhere; }
+.operation-status .btn { margin-left: 10px; }
+.storage-summary strong { font-size: 21px; letter-spacing: -.02em; }
+.storage-page .setting-actions { align-items: flex-start; }
+.storage-page .btn { white-space: normal; }
+.storage-action { min-width: 0; }
+.storage-action:has(.operation-status:not(:empty)) { width: 100%; }
+.storage-page .btn[aria-disabled=true] { opacity: .6; cursor: progress; }
+.btn.destructive { color: var(--action-danger); }
 .restore-option { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .setting-empty { display: grid; gap: 3px; padding: 20px 17px; color: var(--text-2); }
 .setting-empty strong { color: var(--text); font-size: 14px; font-weight: 650; }

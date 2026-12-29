@@ -7,6 +7,7 @@ import {
   offlineChapterReady,
   getOfflineStorageEstimate,
   requestPersistentStorage,
+  shellCommand,
   checkOfflineIntegrity,
   ensureOfflineStyles,
 } from './offline.js';
@@ -159,12 +160,19 @@ export function mountDownloadCenter(root, options = {}) {
   const shellStatus = element('p', { role: 'status' });
   let worker;
   try { worker = globalThis.navigator?.serviceWorker; } catch (_) { /* 受限窗口可能拒绝访问 */ }
-  function showShellStatus() {
-    if (destroyed) return;
-    usage.textContent = usage.textContent.replace(' · 离线启动未就绪', '') + (worker?.controller ? '' : ' · 离线启动未就绪');
-    shellStatus.textContent = worker?.controller
-      ? '下载后的正文保存在当前浏览器，可断网阅读。'
-      : '当前页面尚未启用离线启动。首次准备需联网；若一直未就绪，请检查浏览器的网站存储权限。';
+  let statusSeq = 0;
+  let spaceLabel = '存储与检查';
+  let shellNote = '';
+  async function showShellStatus() {
+    const seq = ++statusSeq;
+    let ready;
+    try { ready = (await shellCommand('SHELL_STATUS')).ready; } catch (_) { /* 旧窗口或受限环境 */ }
+    if (destroyed || seq !== statusSeq) return;
+    shellNote = ready ? '' : ' · 离线启动未就绪';
+    usage.textContent = spaceLabel + shellNote;
+    shellStatus.textContent = ready
+      ? '已准备离线启动。下载后的正文保存在当前浏览器。'
+      : '尚未确认离线启动可用。联网后请检查网站存储权限，或到设置的存储管理重新准备。';
   }
   showShellStatus();
   worker?.addEventListener('controllerchange', showShellStatus);
@@ -419,7 +427,8 @@ export function mountDownloadCenter(root, options = {}) {
     try {
       const estimate = await getOfflineStorageEstimate();
       if (destroyed) return;
-      usage.textContent = '存储与检查 · ' + bytes(estimate.offlineBytes) + (worker?.controller ? '' : ' · 离线启动未就绪');
+      spaceLabel = '存储与检查 · ' + bytes(estimate.offlineBytes);
+      usage.textContent = spaceLabel + shellNote;
       storageText.textContent = estimate.browserQuota
         ? `漫画 ${bytes(estimate.offlineBytes)} · 浏览器 ${bytes(estimate.browserUsage)} / ${bytes(estimate.browserQuota)}${estimate.persistent ? ' · 已持久化' : ''}`
         : `漫画缓存 ${bytes(estimate.offlineBytes)}`;

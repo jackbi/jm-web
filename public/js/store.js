@@ -8,7 +8,6 @@ const KEY = {
   aiSessions: 'jmw_ai_sessions',
 };
 export const SETTING_STORAGE_KEY = KEY.setting;
-const LOCAL_SECRET_KEYS = new Set(['jmw_lock_credential', 'jmw_webauthn_credential']);
 
 const defaultSetting = {
   theme: 'auto',        // auto | light | dark
@@ -165,47 +164,84 @@ export function savePersonas(value) { writeJSON(KEY.personas, Array.isArray(valu
 export function getAiSessions() { return readJSON(KEY.aiSessions, []); }
 export function saveAiSessions(value) { writeJSON(KEY.aiSessions, Array.isArray(value) ? value : []); }
 
+// 限定为明确可迁移的本机业务记录。锁定策略、首次确认、临时通知和将来的未知键都不跨设备。
+const portableGroups = new Map([
+  [KEY.history, '阅读历史'], [KEY.searchHistory, '搜索历史'],
+  ['jmw_reader_progress', '章节进度'], ['jmw_offline_history', '离线进度'],
+  [KEY.personas, '对话人格'], [KEY.aiSessions, 'AI 会话'],
+  [KEY.setting, '设置'],
+]);
+const deviceOption = key => key.startsWith('appLock') || ['onboardingCompleted', 'nsfwWarningDismissed'].includes(key);
+
+function portableSettings(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('备份中的设置格式错误');
+  return Object.fromEntries(Object.keys(defaultSetting)
+    .filter(key => !deviceOption(key) && Object.prototype.hasOwnProperty.call(value, key))
+    .map(key => [key, value[key]]));
+}
+
 export function exportLocalState() {
   const out = {};
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (!key || !key.startsWith('jmw_') || LOCAL_SECRET_KEYS.has(key)) continue;
-    let value = localStorage.getItem(key);
-    if (key === KEY.setting) {
-      try {
-        value = JSON.stringify({
-          ...JSON.parse(value),
-          appLockEnabled: false,
-          appLockUseBiometric: false,
-          appLockUnlockRule: 'any',
-          appLockRequiredMethods: [],
-        });
-      } catch (_) {}
-    }
-    out[key] = value;
+  for (const key of portableGroups.keys()) {
+    const value = localStorage.getItem(key);
+    if (value != null) out[key] = key === KEY.setting ? JSON.stringify(portableSettings(JSON.parse(value))) : value;
   }
   return out;
 }
 
-export function importLocalState(data, options = {}) {
+function planLocalRestore(data, options) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('备份数据格式错误');
-  const allowed = Array.isArray(options.keys) ? new Set(options.keys) : null;
-  for (const [key, value] of Object.entries(data)) {
-    if (allowed && !allowed.has(key)) continue;
-    if (!key.startsWith('jmw_') || LOCAL_SECRET_KEYS.has(key) || typeof value !== 'string' || value.length > 10 * 1024 * 1024) continue;
-    if (key === KEY.setting) {
-      try {
-        const restored = JSON.parse(value);
-        localStorage.setItem(key, JSON.stringify({
-          ...restored,
-          appLockEnabled: false,
-          appLockUseBiometric: false,
-          appLockUnlockRule: 'any',
-          appLockRequiredMethods: [],
-        }));
-      } catch (_) {}
-    } else localStorage.setItem(key, value);
+  const allowed = Array.isArray(options?.keys) ? new Set(options.keys) : null;
+  const plan = [];
+  for (const [key, name] of portableGroups) {
+    if ((allowed && !allowed.has(key)) || !Object.prototype.hasOwnProperty.call(data, key)) continue;
+    let value = data[key];
+    try {
+      if (typeof value !== 'string' || value.length > 10 * 1024 * 1024) throw new Error();
+      const parsed = JSON.parse(value);
+      if (key === KEY.setting) value = JSON.stringify(portableSettings(parsed));
+      else if (key === 'jmw_reader_progress') {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+      } else if (!Array.isArray(parsed)) throw new Error();
+    } catch (_) { throw new Error('备份中的' + name + '格式错误'); }
+    plan.push({ key, name, value });
   }
+  return plan;
+}
+
+export function previewLocalState(data, options) {
+  return planLocalRestore(data, options).map(item => item.name);
+}
+
+export function importLocalState(data, options = {}) {
+  const plan = planLocalRestore(data, options);
+  const applied = [];
+  try {
+    for (const { key, value } of plan) {
+      const previous = localStorage.getItem(key);
+      let next = value;
+      if (key === KEY.setting) {
+        // 不能用另一设备导出的 appLockEnabled:false 覆盖本机锁。写入前重读，避免使用旧快照。
+        const current = previous == null ? setting : JSON.parse(previous);
+        if (!current || typeof current !== 'object' || Array.isArray(current)) throw new Error('本机设置异常');
+        const keep = Object.fromEntries(Object.entries(current).filter(([key]) => deviceOption(key)));
+        next = JSON.stringify({ ...JSON.parse(value), ...keep });
+      }
+      localStorage.setItem(key, next);
+      applied.push({ key, previous, next });
+    }
+  } catch (_) {
+    let incomplete = false;
+    for (const { key, previous, next } of applied.reverse()) {
+      try {
+        if (localStorage.getItem(key) !== next) { incomplete = true; continue; }
+        if (previous == null) localStorage.removeItem(key);
+        else localStorage.setItem(key, previous);
+      } catch (_) { incomplete = true; }
+    }
+    throw new Error(incomplete ? '仅部分恢复，请核对本机数据' : '未能写入本机数据，请检查可用空间和存储权限');
+  }
+  return plan.length;
 }
 
 export function comicTags(item) {
