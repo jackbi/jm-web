@@ -546,7 +546,9 @@ function highlightNav(path, searchParams = null) {
   backAction.dataset.parent = key === 'category/list' ? '#/category'
     : ['home', 'album', 'promote/list', 'search', 'category', 'week'].includes(key) ? '#/'
     : ['network', 'logs', 'security', 'backup', 'blocked-tags', 'palette', 'cache', 'about', 'extract'].includes(key) ? '#/settings'
-    : key === 'personas' ? '#/ai' : key === 'popular' ? '#/analytics' : '#/user';
+    : key === 'personas' ? '#/ai' : key === 'popular'
+      ? '#/analytics?days=' + (['1', '7', '30'].includes(searchParams?.get('days')) ? searchParams.get('days') : '7')
+      : '#/user';
   if (path.startsWith('/search') || setting.hideRecent) {
     // 实际的搜索草稿由搜索页和历史条目持有，不把它带到首页或其他公开位置。
     searchInput.value = '';

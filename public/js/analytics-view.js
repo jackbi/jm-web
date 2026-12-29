@@ -12,17 +12,15 @@ export async function analyticsView(root, query, ctx, rankingOnly = false) {
   const path = rankingOnly ? '/popular' : '/analytics';
   const content = h('div', { class: 'analytics-content', 'aria-live': 'polite', 'aria-busy': 'true' }, loadingBox());
   const tab = (href, label, active) => h('a', { href, class: active ? 'active' : '', 'aria-current': active ? 'page' : null }, label);
+  const heading = h('header', { class: 'analytics-head' },
+    h('h1', null, '站点统计'),
+    h('nav', { class: 'analytics-periods', 'aria-label': '时间范围' }, PERIODS.map(([d, label]) =>
+      h('a', { class: d === days ? 'active' : '', href: `#${path}?days=${d}`, 'aria-current': d === days ? 'true' : null }, label))));
   const view = h('section', { class: 'page page-medium analytics-page' },
-    h('div', { class: 'analytics-top-nav' },
-      h('a', { class: 'subpage-back', href: '#/' }, icon('chevron-left', 16), h('span', null, '返回首页')),
-    ),
-    h('header', { class: 'analytics-head' },
-      h('h1', null, '数据统计'),
-      h('nav', { class: 'analytics-periods', 'aria-label': '时间范围' }, PERIODS.map(([d, label]) =>
-        h('a', { class: d === days ? 'active' : '', href: `#${path}?days=${d}`, 'aria-current': d === days ? 'true' : null }, label)))),
-    h('nav', { class: 'analytics-tabs', 'aria-label': '统计分类' },
-      tab(`#/analytics?days=${days}`, '用户概览', !rankingOnly),
-      tab(`#/popular?days=${days}`, '人气漫画', rankingOnly)),
+    ctx.header ? ctx.header(heading) : heading,
+    h('nav', { class: 'library-nav analytics-tabs', 'aria-label': '统计分类' },
+      tab(`#/analytics?days=${days}`, '访问概览', !rankingOnly),
+      tab(`#/popular?days=${days}`, '本站人气', rankingOnly)),
     content,
   );
   root.append(view);
@@ -32,17 +30,22 @@ export async function analyticsView(root, query, ctx, rankingOnly = false) {
     content.replaceChildren();
     content.setAttribute('aria-busy', 'false');
     if (!data.available) {
-      content.append(errorBox('统计状态暂不可用'));
+      content.append(errorBox('统计状态暂不可用', ctx.refresh));
       return;
     }
-    if (data.limited || !data.persistenceOk) content.append(h('p', { class: 'analytics-warning', role: 'status' },
-      data.limited ? '采集已达容量上限，数据不完整' : '统计保存失败，最近数据可能丢失'));
+    const notes = [];
+    if (data.limited) notes.push('采集已达容量上限，数据不完整');
+    if (data.persistenceOk === false) notes.push('统计保存失败，最近数据可能丢失');
+    if (rankingOnly && !Array.isArray(data.ranking)) throw new Error('榜单格式异常');
+    if (!rankingOnly && !data.totals) throw new Error('访问数据格式异常');
+    if (!rankingOnly && days > 1 && (!Array.isArray(data.trend) || data.trend.length < days)) notes.push('部分日期缺少趋势数据');
+    if (notes.length) content.append(h('p', { class: 'analytics-warning', role: 'status' }, notes.join(' · ')));
     if (rankingOnly) renderRanking(content, data, days);
     else renderUsers(content, data, ctx, days);
   } catch (e) {
     if (!ctx.isActive() || e?.name === 'AbortError') return;
     content.setAttribute('aria-busy', 'false');
-    content.replaceChildren(errorBox('统计加载失败，请稍后刷新'));
+    content.replaceChildren(errorBox('统计加载失败，请稍后刷新', ctx.refresh));
   }
 }
 
@@ -57,19 +60,25 @@ function renderUsers(content, data, ctx, days) {
     metric('人均访问', users ? decimal(views / users) : '—', 'user', '次 / 人')));
   // 单日只有一根柱，趋势图与上方指标完全重复，不渲染。
   if (days > 1) content.append(trendChart(data.trend || [], ctx, data.startedAt, data.generatedAt));
+  else if (!users && !views) content.append(h('p', { class: 'analytics-empty' }, '今天暂无访问记录'));
 }
 
 function renderRanking(content, data, days) {
   const t = data.totals || {};
-  const rows = Array.isArray(data.ranking) ? data.ranking : [];
+  const source = Array.isArray(data.ranking) ? data.ranking : [];
+  const rows = source.filter(row => /^[1-9]\d{0,11}$/.test(String(row?.aid)));
   if (!rows.length) {
-    content.append(h('div', { class: 'analytics-empty' }, icon('book-open', 28), h('p', null, '暂无阅读记录')));
+    const later = data.page > 1;
+    content.append(h('div', { class: 'analytics-empty' }, icon('book-open', 28),
+      h('p', null, later ? '这一页已没有记录' : source.length ? '暂无可展示的有效记录' : '暂无阅读记录'),
+      later ? h('a', { class: 'btn', href: '#/popular?days=' + days }, '返回第一页') : null));
     return;
   }
   content.append(h('p', { class: 'analytics-ranking-summary' },
     h('strong', null, number(t.comicUsers)), ' 人阅读了 ', h('strong', null, number(t.comics)), ' 部漫画'));
-  content.append(rankList(rows, (data.page - 1) * data.pageSize));
-  if (data.total > data.pageSize) {
+  if (rows.length < source.length) content.append(h('p', { class: 'analytics-warning' }, '部分作品信息不完整，已跳过。'));
+  content.append(rankList(rows, Math.max(0, count(data.page) - 1) * count(data.pageSize)));
+  if (data.pageSize > 0 && data.total > data.pageSize) {
     const pages = Math.ceil(data.total / data.pageSize);
     content.append(h('nav', { class: 'analytics-pagination', 'aria-label': '排行榜分页' },
       data.page > 1 ? h('a', { class: 'btn', href: `#/popular?days=${days}&page=${data.page - 1}` }, '上一页') : h('span'),
@@ -89,13 +98,13 @@ function rankList(rows, offset) {
   const max = Math.max(1, ...rows.map((row) => count(row.users)));
   return h('ol', { class: 'analytics-ranking', start: offset + 1 }, rows.map((item, i) => {
     const rank = offset + i + 1;
-    const cover = h('img', { alt: '', loading: 'lazy', decoding: 'async', onload: () => cover.classList?.add('is-loaded') });
+    const cover = h('img', { alt: '', loading: 'lazy', decoding: 'async', fetchpriority: 'low', onload: () => cover.classList?.add('is-loaded') });
     installImageRetry(cover, imgSrc({ aid: item.aid }), { lazy: true });
     return h('li', null, h('a', { href: `#/album/${item.aid}`, class: 'analytics-rank-link' },
-      h('span', { class: `analytics-rank-number${rank <= 3 ? ` top top-${rank}` : ''}` }, String(rank)),
+      h('span', { class: `analytics-rank-number${rank <= 3 ? ' top' : ''}` }, String(rank)),
       h('span', { class: 'analytics-rank-cover', 'aria-hidden': 'true' }, cover),
       h('span', { class: 'analytics-rank-body' },
-        h('strong', null, item.title),
+        h('strong', null, String(item.title || 'JM' + item.aid)),
         h('span', { class: 'analytics-rank-meta' },
           h('span', { class: 'analytics-rank-track', 'aria-hidden': 'true' }, h('i', { style: { width: `${count(item.users) / max * 100}%` } })),
           h('small', null, `${number(item.views)} 次阅读`))),
@@ -121,7 +130,8 @@ export function analyticsChartScale(max) {
 }
 export function analyticsChartRows(rows, startedAt) {
   const since = localDay(startedAt);
-  return rows.map((row) => ({ ...row, users: count(row.users), accounts: Math.min(count(row.users), count(row.accounts)),
+  return (Array.isArray(rows) ? rows : []).filter(row => typeof row?.date === 'string').map((row) => ({
+    ...row, users: count(row.users), accounts: Math.min(count(row.users), count(row.accounts)),
     pageViews: count(row.pageViews), available: !since || row.date >= since }));
 }
 
@@ -204,7 +214,7 @@ function trendChart(source, ctx, startedAt, generatedAt) {
         onpointerleave: (event) => { if (event.pointerType === 'mouse') preview(selected); },
         onkeydown: (event) => {
           const direction = ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key);
-          if (!direction || !active()) return;
+          if (!direction || !active() || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
           event.preventDefault();
           const position = available.indexOf(index);
           const target = event.key === 'Home' ? available[0] : event.key === 'End' ? available.at(-1)
@@ -236,8 +246,9 @@ function trendChart(source, ctx, startedAt, generatedAt) {
     plot,
     h('div', { class: 'analytics-inspector', 'aria-live': 'polite', 'aria-atomic': 'true' },
       h('div', { class: 'analytics-day-controls' }, previous, selectedDate, next), selectedValues),
-    h('details', { class: 'analytics-daily' }, h('summary', null, '每日明细'),
-      h('div', { class: 'analytics-table-wrap' }, h('table', null,
+    h('details', { class: 'analytics-daily disclosure' }, h('summary', null, '每日明细', icon('chevron-down', 16)),
+      h('div', { class: 'analytics-table-wrap', tabindex: '0', role: 'region', 'aria-label': '每日数据，可横向滚动' },
+        h('table', { 'aria-label': '每日访问明细' },
         h('thead', null, h('tr', null, ['日期', '活跃用户', '登录用户', '匿名访客', '页面访问'].map((value) => h('th', { scope: 'col' }, value)))),
         h('tbody', null, rows.slice().reverse().map((row) => h('tr', null, h('th', { scope: 'row' }, row.date),
           ...(row.available ? [row.users, row.accounts, row.users - row.accounts, row.pageViews].map(number) : ['—', '—', '—', '—'])

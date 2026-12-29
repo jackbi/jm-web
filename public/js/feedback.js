@@ -1,6 +1,6 @@
-import { apiRequest } from './api.js';
+import { apiRequest, navigationState } from './api.js';
 import { icon } from './icons.js';
-import { h, toast, limitTextCodePoints } from './ui.js';
+import { h, toast, limitTextCodePoints, confirmDialog } from './ui.js';
 
 const categories = ['问题反馈', '功能建议', '其他'];
 const stamp = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -21,6 +21,10 @@ const safeError = (err) => {
 export function feedbackView(root, params, ctx) {
   let secret = '', filter = 'all', generation = 0, busyWrite = false;
   let current = 1, hasMore = false, disposed = false;
+  const token = navigationState.token();
+  const draftKey = 'feedback-draft:' + ctx.entryId;
+  const draft = ctx.restoreScroll ? navigationState.get(draftKey, 300_000)?.value : null;
+  const replies = new Map();
   const active = () => !disposed && !ctx.signal.aborted && ctx.isActive();
   const req = (path, body, password) => apiRequest(path, {
     signal: ctx.signal, cache: 'no-store', redirect: 'error',
@@ -31,7 +35,7 @@ export function feedbackView(root, params, ctx) {
   const errorText = (el, err) => { if (active()) el.textContent = safeError(err); };
 
   // The send form is opt-in. It never takes focus on page load or exposes reading history.
-  const nickname = h('input', { class: 'input', placeholder: '留空则显示为访客', autocomplete: 'off' });
+  const nickname = h('input', { class: 'input', 'aria-label': '留言昵称', placeholder: '留空则显示为访客', autocomplete: 'off' });
   const category = h('select', { class: 'input', 'aria-label': '反馈类型' }, categories.map(c => h('option', { value: c }, c)));
   category.value = '其他';
   const optionsLabel = h('summary', {}, '昵称与分类（选填）');
@@ -50,43 +54,113 @@ export function feedbackView(root, params, ctx) {
   nickname.addEventListener('input', updateOptionsLabel);
   category.addEventListener('change', updateOptionsLabel);
   const text = h('textarea', { class: 'input', rows: 4, required: true,
-    placeholder: '遇到了什么问题，或者希望我们改进什么？', id: 'fb-message' });
+    placeholder: '遇到了什么问题，或者希望我们改进什么？', id: 'fb-message', 'aria-describedby': 'fb-visibility' });
   const count = h('span', { class: 'fb-count' }, '0 / 1000');
   const syncCount = limitTextCodePoints(text, 1000, count);
   const postError = note();
   const send = h('button', { class: 'btn primary', type: 'submit' }, '公开发表');
-  const compose = h('form', { class: 'fb-panel fb-compose', id: 'fb-compose', hidden: true },
-    h('div', { class: 'fb-section-cap' }, h('h2', null, '写留言'),
-      button('收起', 'fb-link', () => toggleCompose(false))),
+  const compose = h('form', { class: 'fb-panel fb-compose', id: 'fb-compose', hidden: true, 'aria-label': '写留言' },
     h('div', { class: 'fb-label-row' }, h('label', { for: 'fb-message' }, '留言内容'), count),
     text, options, postError,
-    h('div', { class: 'fb-actions' }, h('p', { class: 'fb-help' }, '留言和回复均公开，请勿填写账号、口令或联系方式。'), send));
+    h('div', { class: 'fb-actions' }, h('p', { class: 'fb-help', id: 'fb-visibility' }, '留言和回复均公开，请勿填写账号、口令或联系方式。'), send));
   const write = button('写留言', 'btn primary fb-write', () => toggleCompose(compose.hidden), 'edit-3');
   write.setAttribute('aria-controls', 'fb-compose');
   write.setAttribute('aria-expanded', 'false');
   function toggleCompose(open) {
     compose.hidden = !open;
     write.setAttribute('aria-expanded', String(open));
-    if (open) { text.focus({ preventScroll: true }); compose.scrollIntoView({ block: 'nearest' }); }
+    write.replaceChildren(icon(open ? 'x' : 'edit-3', 16), open ? '收起' : text.value ? '继续编辑' : '写留言');
+    if (open) { text.focus({ preventScroll: true }); compose.scrollIntoView({ block: 'start' }); }
     else write.focus({ preventScroll: true });
   }
   compose.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.isComposing && !send.disabled) {
+    if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !posting) {
       event.preventDefault();
       toggleCompose(false);
     }
   });
-  compose.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (send.disabled || !text.value.trim()) { if (!text.value.trim()) postError.textContent = '请先写下留言内容。'; return; }
-    postError.textContent = ''; send.disabled = nickname.disabled = category.disabled = text.disabled = true;
+  const payload = () => ({ category: category.value, nickname: nickname.value.trim(), text: text.value.trim() });
+  let pending = draft?.pending || '';
+  let posting = false;
+  let checked = false;
+  let duplicate = false;
+  const inspect = button('核对最新留言', 'btn', async () => {
+    const verifying = pending;
+    inspect.disabled = true;
     try {
-      await req('/feedback', { category: category.value, nickname: nickname.value.trim(), text: text.value.trim() });
+      const data = await load(1, 'all');
+      if (!data || !active() || posting || pending !== verifying) return;
+      checked = true;
+      duplicate = data.items.some(row => row.text === pending && !row.context);
+      updateSend();
+    } finally { inspect.disabled = false; }
+  }, 'refresh-cw');
+  const discard = button('清除此草稿', 'fb-link', () => {
+    if (posting) return;
+    pending = ''; postError.textContent = ''; text.value = ''; syncCount(); updateSend(); toggleCompose(false);
+  });
+  const recovery = h('div', { class: 'fb-reconcile', hidden: true }, inspect, discard);
+  postError.after(recovery);
+  function updateSend() {
+    const same = !!pending && text.value.trim() === pending;
+    const blocked = same && (!checked || duplicate);
+    recovery.hidden = !same;
+    write.disabled = posting;
+    send.disabled = posting || blocked;
+    send.textContent = posting ? '发表中…' : same && !blocked ? '确认后重发' : '公开发表';
+    if (same) postError.textContent = duplicate ? '已找到相同内容，未再次提交。'
+      : checked ? '最新一页未找到相同内容，原请求仍可能已送达。' : '发表结果未确认，草稿已保留。请先核对。';
+    else if (pending) postError.textContent = '';
+  }
+  if (draft) {
+    nickname.value = draft.nickname;
+    text.value = draft.text;
+    category.value = draft.category;
+    updateOptionsLabel();
+    syncCount();
+    if (text.value) write.replaceChildren(icon('edit-3', 16), '继续编辑');
+  }
+  text.addEventListener('input', updateSend);
+  updateSend();
+  compose.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (posting || send.disabled) return;
+    const body = payload();
+    if (!body.text) { postError.textContent = '请先写下留言内容。'; text.focus(); return; }
+    if (body.text === pending && (!checked || duplicate || !await confirmDialog({
+      title: '重新公开发表？', message: '上一次结果未知，仍有重复留言的可能。', trigger: send, confirmText: '仍要发表',
+    }))) return;
+    if (!active() || posting) return;
+    // 页面切走时请求可能已到达服务端。只有带记录编号的确认响应才能清空草稿。
+    pending = body.text;
+    checked = duplicate = false;
+    posting = true;
+    nickname.disabled = category.disabled = text.disabled = true;
+    updateSend();
+    postError.textContent = '';
+    recovery.hidden = true;
+    try {
+      const result = await req('/feedback', body);
       if (!active()) return;
-      text.value = ''; syncCount(); toggleCompose(false); toast('留言已发表');
-      await load(1, 'all');
-    } catch (err) { errorText(postError, err); }
-    finally { send.disabled = nickname.disabled = category.disabled = text.disabled = false; }
+      if (!result?.id) throw new Error('missing acknowledgement');
+      pending = '';
+      text.value = '';
+      syncCount();
+      write.disabled = false;
+      toggleCompose(false);
+      toast('留言已发表');
+      load(1, 'all');
+    } catch (err) {
+      if (!active()) return;
+      if (err.status >= 400 && err.status < 500 && ![408, 409].includes(err.status)) {
+        pending = '';
+        errorText(postError, err);
+      }
+    } finally {
+      posting = false;
+      nickname.disabled = category.disabled = text.disabled = false;
+      if (active()) updateSend();
+    }
   });
 
   // One owner credential per mounted view. Never put it in a URL, storage, or a public GET.
@@ -99,13 +173,15 @@ export function feedbackView(root, params, ctx) {
     h('div', { class: 'fb-auth-row' }, pass, login), authError);
   const manageToggle = button('站长管理', 'fb-link fb-admin', () => {
     if (secret) {
-      secret = ''; pass.value = ''; auth.hidden = true; authError.textContent = '';
+      title.textContent = '公开留言';
+      secret = ''; replies.clear(); pass.value = ''; auth.hidden = true; authError.textContent = '';
       manageToggle.textContent = '站长管理'; manageToggle.setAttribute('aria-expanded', 'false');
       load(1, 'all');
     } else {
       auth.hidden = !auth.hidden;
       manageToggle.setAttribute('aria-expanded', String(!auth.hidden));
       if (auth.hidden) { pass.value = ''; authError.textContent = ''; }
+      else { auth.scrollIntoView({block:'nearest'}); pass.focus(); }
     }
   }, 'lock');
   manageToggle.setAttribute('aria-controls', 'fb-auth');
@@ -121,6 +197,7 @@ export function feedbackView(root, params, ctx) {
       secret = candidate; filter = 'pending'; auth.hidden = true;
       manageToggle.textContent = '退出管理'; manageToggle.setAttribute('aria-expanded', 'false');
       show(data);
+      title.focus();
     } catch (err) { errorText(authError, err); }
     finally { login.disabled = false; manageToggle.disabled = false; }
   });
@@ -129,16 +206,12 @@ export function feedbackView(root, params, ctx) {
   const list = h('div', { class: 'fb-list', 'aria-label': '留言列表' });
   const pager = h('nav', { class: 'fb-pager', 'aria-label': '留言分页' });
   const caption = h('span', { class: 'fb-sort' }, '最新在前');
-  const title = h('h2', { id: 'fb-list-title' }, '公开留言');
+  const title = h('h2', { id: 'fb-list-title', tabindex: '-1' }, '公开留言');
   const section = h('section', { class: 'fb-feed', 'aria-labelledby': 'fb-list-title' },
     h('div', { class: 'fb-feed-head' }, title, caption, segment), list, pager);
+  const heading = h('header', { class: 'fb-heading' }, h('h1', null, '反馈留言'), write);
   const page = h('div', { class: 'page fb-page' },
-    h('nav', { class: 'fb-crumb', 'aria-label': '返回导航' }, h('a', { class: 'subpage-back', href: '#/user' }, icon('chevron-left', 16), h('span', null, '个人中心'))),
-    h('header', { class: 'fb-heading' },
-      h('div', { class: 'fb-heading-copy' },
-        h('h1', null, icon('message-square', 16), '反馈留言板'),
-        h('p', {}, '不用登录 JM 账号，站长在这里回复。')),
-      write),
+    ctx.header ? ctx.header(heading) : heading,
     compose, section, h('footer', { class: 'fb-footer' },
       h('span', {}, '留言公开可见'), manageToggle), auth);
   root.append(page);
@@ -161,18 +234,36 @@ export function feedbackView(root, params, ctx) {
       const tools = h('div', { class: 'fb-tools' }); const editor = h('div');
       const report = note();
       async function mutate(action, body, control) {
-        if (busyWrite || !secret) return;
+        if (busyWrite || !secret || !control.isConnected || block.hasAttribute('data-unknown')) return;
         busyWrite = true; control.disabled = true; report.textContent = '';
+        const owner = secret;
         try {
-          await req('/feedback/manage', { id: item.id, action, ...body }, secret);
-          if (active()) { toast(action === 'hide' ? '留言已隐藏' : '已保存'); await load(current, filter); }
-        } catch (err) { errorText(report, err); }
-        finally { busyWrite = false; control.disabled = false; }
+          const result = await req('/feedback/manage', { id: item.id, action, ...body }, secret);
+          if (!active() || secret !== owner) return;
+          if (result?.ok !== true) throw new Error('missing acknowledgement');
+          replies.delete(item.id);
+          toast(action === 'hide' ? '留言已隐藏' : '已保存');
+          await load(current, filter);
+        } catch (err) {
+          if (!active() || secret !== owner) return;
+          if (!err.status || err.status >= 500 || [408, 409].includes(err.status)) {
+            // 若筛选期间卡片已替换，不允许新卡片带着旧状态再次写入。
+            if (!block.isConnected) { await load(current, filter); return; }
+            block.dataset.unknown = 'true';
+            for (const btn of block.querySelectorAll('button')) btn.disabled = true;
+            report.replaceChildren('结果未确认，请先刷新核对。',
+              button('刷新核对', 'btn', () => load(current, filter), 'refresh-cw'));
+          } else errorText(report, err);
+        } finally { busyWrite = false; control.disabled = block.hasAttribute('data-unknown'); }
       }
       const edit = button(item.reply ? '编辑回复' : '写回复', 'fb-link', () => {
         const input = h('textarea', { class: 'input', rows: 3, required: true, 'aria-label': '站长公开回复' });
-        input.value = item.reply || '';
+        input.value = replies.get(item.id) ?? item.reply ?? '';
         limitTextCodePoints(input, 2000);
+        input.addEventListener('input', () => {
+          if (replies.size >= 30 && !replies.has(item.id)) replies.delete(replies.keys().next().value);
+          replies.set(item.id, input.value.slice(0, 4000));
+        });
         const save = h('button', { class: 'btn sm primary', type: 'submit' }, '保存回复');
         editor.replaceChildren(h('form', { class: 'fb-editor', onsubmit: e => {
           e.preventDefault();
@@ -197,15 +288,16 @@ export function feedbackView(root, params, ctx) {
     caption.hidden = !!secret; segment.hidden = !secret;
     if (!secret) return;
     for (const [key, label] of [['all', '全部'], ['pending', '待回复']]) {
-      const btn = button(label, 'fb-tab', () => load(1, key));
+      const btn = button(label, 'fb-tab', () => { if (key !== filter) load(1, key); });
       btn.setAttribute('aria-pressed', String(key === filter)); segment.append(btn);
     }
   }
   function validate(data) {
-    if (!data || !Array.isArray(data.items) || !Number.isInteger(data.page) || data.page < 1) throw new Error('invalid list');
+    if (!data || !Array.isArray(data.items) || data.items.some(item => !item || typeof item.text !== 'string') || !Number.isInteger(data.page) || data.page < 1) throw new Error('invalid list');
   }
   function show(data) {
     current = data.page; hasMore = !!data.hasMore; tabs(); pager.replaceChildren();
+    title.textContent = secret ? '留言管理' : '公开留言';
     list.setAttribute('aria-busy', 'false');
     list.replaceChildren(...data.items.map(card));
     if (!data.items.length) {
@@ -215,8 +307,12 @@ export function feedbackView(root, params, ctx) {
         h('p', {}, filter === 'pending' ? '新留言会出现在这里。' : current === 1 ? '第一条读者来信，留给你来写。' : '返回上一页看看。')));
     }
     if (current > 1 || hasMore) {
-      const prev = button('上一页', 'btn sm', () => load(current - 1, filter));
-      const next = button('下一页', 'btn sm', () => load(current + 1, filter));
+      const turn = async delta => {
+        const data = await load(current + delta, filter);
+        if (data) { title.focus({preventScroll:true}); section.scrollIntoView({block:'start'}); }
+      };
+      const prev = button('上一页', 'btn sm', () => turn(-1));
+      const next = button('下一页', 'btn sm', () => turn(1));
       prev.disabled = current < 2; next.disabled = !hasMore;
       pager.append(prev, h('span', {}, '第 ' + current + ' 页'), next);
     }
@@ -229,7 +325,7 @@ export function feedbackView(root, params, ctx) {
     try {
       const data = await req(listPath(n, f), null, f === 'pending' ? secret : '');
       if (!active() || request !== generation) return;
-      validate(data); show(data);
+      validate(data); show(data); return data;
     } catch (err) {
       if (!active() || request !== generation) return;
       list.setAttribute('aria-busy', 'false');
@@ -238,5 +334,10 @@ export function feedbackView(root, params, ctx) {
     }
   }
   load(1, 'all');
-  return () => { disposed = true; generation++; secret = ''; pass.value = ''; page.remove(); };
+  return () => {
+    // 仅保存普通留言的短期内存草稿。管理凭据与回复从不进入路由状态、URL 或持久存储。
+    const keep = text.value && text.value.length <= 4000 && nickname.value.length <= 100;
+    navigationState.save(draftKey, keep ? { text:text.value, nickname:nickname.value, category:category.value, pending } : null, { token });
+    disposed = true; generation++; secret = ''; pass.value = ''; replies.clear(); page.remove();
+  };
 }
