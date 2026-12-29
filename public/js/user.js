@@ -2,11 +2,12 @@
 import { api, imgSrc, commentAvatarSrc, commentContentText, commentPageHasMore, navigationState } from './api.js';
 import {
   h, toast, comicCard, infiniteList, installPullToRefresh, errorBox, loadingBox, installImageRetry,
-  confirmDialog, promptDialog, subpageBackLink, openModal, libraryHeader, choiceButton, bookViewButton,
+  confirmDialog, promptDialog, pageTitle, openModal, libraryHeader, choiceButton, bookViewButton,
 } from './ui.js';
 import {
   setting, updateSetting, getLocalHistory, readingPosition, clearLocalHistory, removeLocalHistory,
 } from './store.js';
+import { toggleRow, PALETTES } from './advanced.js';
 import { fmt, fmtTime } from './views.js';
 import { icon } from './icons.js';
 import { replaceCurrentRouteHash } from './navigation.js';
@@ -289,7 +290,7 @@ function rememberSourcePage(marker, seenPages) {
 
 export function userView(root, ctx) {
   const page = h('div', { class: 'page user-page' });
-  const content = h('div');
+  const content = h('div', { class: 'account-content' });
   page.append(content);
   root.append(page);
   let destroyed = false;
@@ -339,17 +340,31 @@ export function userView(root, ctx) {
       }
     } catch (e) {
       if (destroyed || isInactive(ctx) || controller.signal.aborted || isAbort(e) || seq !== loadSeq) return;
-      content.replaceChildren(errorBox(e.message, load), guestLinks(e));
+      if (e.status === 401 && !e.needAuth) renderLogin(content, ctx, load, true);
+      else content.replaceChildren(errorBox('暂时无法读取账号信息', load), guestLinks(e));
     } finally {
       if (loadController === controller) loadController = null;
     }
   };
 
-  const removePullRefresh = installPullToRefresh(page, load);
+  const changing = () => content.querySelector('.login-panel button:disabled, .profile-exit:disabled');
+  const unsubscribe = navigationState.subscribe(reason => {
+    if (destroyed || isInactive(ctx) || changing()) return;
+    if (reason === 'unauthorized') {
+      // 后台容量校准也可能首先发现会话过期，不能继续展示上一账号。
+      if (content.querySelector('.profile-exit')) {
+        loadSeq++;
+        cancelFavoriteRefresh();
+        renderLogin(content, ctx, load, true);
+      }
+    } else if (['auth', 'source', 'host', 'all'].includes(reason)) load();
+  });
+  const removePullRefresh = installPullToRefresh(page, () => changing() ? null : load());
   load();
   return () => {
     if (destroyed) return;
     destroyed = true;
+    unsubscribe();
     loadSeq++;
     loadController?.abort();
     loadController = null;
@@ -359,29 +374,23 @@ export function userView(root, ctx) {
 }
 
 function profileSkeleton() {
-  const menuRows = Array.from({ length: 6 }, () => h('div', { 'aria-hidden': 'true' },
-    h('div', { class: 'skeleton-line wide', style: 'width:58%;height:13px;margin:20px 16px' })));
-  return h('div', { role: 'status', 'aria-label': '正在加载用户信息' },
-    h('div', { class: 'card profile-card' },
-      h('div', { class: 'profile-head' },
-        h('div', { class: 'avatar skeleton-block', 'aria-hidden': 'true' }),
-        h('div', { style: 'flex:1;min-width:0' },
-          h('div', { class: 'skeleton-line wide' }),
-          h('div', { class: 'skeleton-line short' }),
-          h('div', { class: 'skeleton-line wide' })))),
-    h('div', { class: 'stat-row' }, h('div', { class: 'cell', 'aria-hidden': 'true' },
-      h('div', { class: 'skeleton-line wide', style: 'margin:6px auto' }),
-      h('div', { class: 'skeleton-line short', style: 'margin:8px auto 2px' }))),
-    h('div', { class: 'menu-list' }, menuRows));
+  return h('div', { class: 'profile-card', role: 'status', 'aria-label': '正在加载用户信息' },
+    h('div', { class: 'profile-head' },
+      h('div', { class: 'avatar skeleton-block', 'aria-hidden': 'true' }),
+      h('div', { class: 'profile-detail' }, h('div', { class: 'skeleton-line short' }), h('div', { class: 'skeleton-line wide' }))),
+    h('div', { class: 'skeleton-block profile-placeholder', 'aria-hidden': 'true' }));
 }
 
 function guestLinks(error) {
-  return h('div', { class: 'menu-list guest-feedback-entry' },
-    error?.status === 401 || error?.status === 403 ? null : menuItem('inbox', '下载与离线缓存', '#/downloads'),
-    menuItem('message-square', '反馈留言板 · 无需登录', '#/feedback'));
+  const restricted = error?.status === 401 || error?.status === 403;
+  return h('nav', { class: 'menu-list guest-feedback-entry', 'aria-label': '访客入口' },
+    !restricted && menuItem('history', '本机历史', '#/local-history'),
+    !restricted && menuItem('download', '离线阅读', '#/downloads'),
+    menuItem('message-square', '反馈留言', '#/feedback'),
+    !restricted && menuItem('chart', '站点统计与人气', '#/analytics'));
 }
 
-function renderLogin(page, ctx, reload) {
+function renderLogin(page, ctx, reload, expired = false) {
   const username = h('input', { id: 'jm-login-name', class: 'input', name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' });
   const password = h('input', { id: 'jm-login-password', class: 'input', type: 'password', autocomplete: 'current-password' });
   const submit = h('button', { class: 'btn primary block', type: 'submit' }, '登 录');
@@ -413,11 +422,12 @@ function renderLogin(page, ctx, reload) {
     },
   },
     h('h1', { id: 'login-title' }, '登录 JM 账号'),
+    expired ? h('p', { class: 'account-expired', role: 'status' }, '账号登录已过期，请重新登录。') : null,
     h('div', { class: 'field' }, h('label', { for: username.id }, '用户名'), username),
     h('div', { class: 'field' }, h('label', { for: password.id }, '密码'), password),
     submit,
     h('p', { style: 'font-size:12px;color:var(--text-2);text-align:center;margin-top:14px' },
-      '使用 JM 官网账号登录，登录后可使用收藏、评论、签到等功能'),
+      '登录后可使用收藏、评论和签到'),
   );
 
   page.replaceChildren(form, guestLinks());
@@ -426,57 +436,52 @@ function renderLogin(page, ctx, reload) {
 function renderProfile(page, me, ctx, reload, beforeReplace) {
   // 上游 photo 多为裸文件名（如 nopic-Male.gif?v=0），须补齐到 /media/users/。
   const avatarSrc = commentAvatarSrc(me.photo);
-  const avatarFallback = (me.username || '友').slice(0, 1);
+  const avatarFallback = Array.from(String(me.username || '友'))[0];
   const avatar = h('div', { class: 'avatar' }, avatarFallback);
   if (avatarSrc) {
     const image = h('img', { src: avatarSrc, alt: '', onerror: () => avatar.replaceChildren(avatarFallback) });
     avatar.replaceChildren(image);
   }
   const exp = Number(me.exp) || 0;
-  const next = Number(me.nextLevelExp) || 1;
-  const pct = Math.min(100, Math.round((Number(me.expPercent) || (exp / next) * 100)));
+  const next = Number(me.nextLevelExp) || 0;
+  const pct = Math.max(0, Math.min(100, Math.round(Number(me.expPercent) || (next ? exp / next * 100 : 0))));
   const initialFavoriteCount = finiteNonNegative(me.album_favorites);
   const favoriteMax = finiteNonNegative(me.album_favorites_max);
   const capacityLabel = (count) => {
     const used = count === null ? '—' : Math.floor(count);
     return favoriteMax > 0 ? `${used}/${Math.floor(favoriteMax)}` : String(used);
   };
-  const favoriteCapacity = statCell(
-    capacityLabel(initialFavoriteCount), favoriteMax > 0 ? '收藏容量' : '已收藏',
-  );
-
+  const favoriteCapacity = h('span', { class: 'profile-capacity' }, capacityLabel(initialFavoriteCount));
+  const shortcut = (glyph, name, href) => h('a', { href }, icon(glyph, 21), name);
   page.replaceChildren(
-    h('div', { class: 'card profile-card' },
+    h('section', { class: 'profile-card', 'aria-label': '账号信息' },
       h('div', { class: 'profile-head' },
         avatar,
-        h('div', { style: 'flex:1;min-width:0' },
-          h('div', { class: 'profile-kicker' }, 'JM Web 会员'),
-          h('div', { class: 'name' }, me.username || `用户 ${me.uid}`),
-          h('div', { class: 'sub' }, `${me.level_name || ''} Lv.${me.level || 1}`,
-            h('span', { class: 'ico-t', style: 'margin-left:8px' }, icon('coins', 13), ` ${me.coin || 0} 金币`)),
-          h('div', { class: 'exp-bar' }, h('i', { style: `width:${pct}%` })),
-          h('div', { class: 'sub' }, `经验 ${exp} / ${next}`),
-        ),
-      ),
-    ),
-    h('div', { class: 'stat-row' }, favoriteCapacity),
-    h('div', { class: 'menu-list' },
-      menuItem('calendar-days', '每日签到', '#/signin'),
-      menuItem('star', '我的收藏', '#/favorites'),
-      menuItem('history', '收藏更新', '#/favorites?o=mp&folder=0'),
-      menuItem('history', '阅读历史（云端）', '#/watch-history'),
-      menuItem('smartphone', '本地阅读记录', '#/local-history'),
+        h('div', { class: 'profile-detail' },
+          h('h1', { class: 'name' }, me.username || '用户 ' + (me.uid || '')),
+          h('div', { class: 'sub' }, [me.level_name, me.level && 'Lv.' + me.level].filter(Boolean).join(' '),
+            me.coin != null ? h('span', { class: 'ico-t' }, icon('coins', 14), ' ' + me.coin + ' 金币') : null),
+          next > 0 ? h('div', { class: 'exp-bar' }, h('i', { style: { width: pct + '%' } })) : null,
+          me.exp != null ? h('div', { class: 'sub' }, '经验 ' + exp + (next ? ' / ' + next : '')) : null),
+        h('a', { class: 'btn primary daily-link', href: '#/signin' }, icon('calendar-days', 16), '签到'))),
+    h('nav', { class: 'profile-shortcuts', 'aria-label': '书架快捷入口' },
+      shortcut('refresh-cw', '收藏更新', '#/favorites?o=mp&folder=0'),
+      shortcut('history', '本机历史', '#/local-history'),
+      shortcut('cloud', '账号历史', '#/watch-history'),
+      shortcut('download', '离线阅读', '#/downloads')),
+    h('nav', { class: 'menu-list', 'aria-label': '我的账号' },
+      menuItem('star', '我的收藏', '#/favorites', favoriteCapacity),
       menuItem('message-square', '我的评论', '#/my-comments'),
-      menuItem('inbox', '下载与离线缓存', '#/downloads'),
-      menuItem('message-square', '反馈留言板', '#/feedback'),
-      setting.showAiEntry ? menuItem('message-square', 'AI 对话', '#/ai') : null,
-      menuItem('layout-grid', '完整功能中心', '#/advanced'),
-      menuItem('settings', '设置', '#/settings'),
-    ),
+      setting.showAiEntry ? menuItem('sparkles', 'AI 对话', '#/ai') : null),
+    h('nav', { class: 'menu-list', 'aria-label': '站点与帮助' },
+      menuItem('chart', '站点统计与人气', '#/analytics'),
+      menuItem('edit-3', '反馈留言', '#/feedback')),
     h('button', {
-      class: 'btn block', type: 'button', style: 'margin-top:10px',
+      class: 'btn block profile-exit', type: 'button',
       onclick: async (event) => {
         const btn = event.currentTarget;
+        if (!await confirmDialog({ title: '退出 JM 账号？', trigger: btn, confirmText: '退出登录',
+          message: '不会删除本机阅读记录、离线作品，也不会关闭应用锁。' }) || !btn.isConnected || isInactive(ctx)) return;
         btn.disabled = true;
         btn.textContent = '退出中…';
         try {
@@ -501,31 +506,23 @@ function renderProfile(page, me, ctx, reload, beforeReplace) {
     updateFavoriteCount: (count) => {
       const normalized = finiteNonNegative(count);
       if (normalized === null || favoriteCapacity.isConnected === false) return;
-      favoriteCapacity._statValue.textContent = capacityLabel(normalized);
+      favoriteCapacity.textContent = capacityLabel(normalized);
     },
   };
 }
 
-function statCell(val, label, onclick) {
-  const valueNode = h('b', null, val);
-  const cell = h('div', {
-    class: 'cell',
-    style: onclick ? 'cursor:pointer' : '',
-    ...(onclick ? {
-      role: 'button', tabindex: '0', 'aria-label': label, onclick,
-      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onclick(); } },
-    } : {}),
-  }, valueNode, h('span', null, label));
-  // 仅供个人页后台校准使用，避免通过 querySelector 依赖测试/旧浏览器 DOM 实现。
-  cell._statValue = valueNode;
-  return cell;
-}
-
-function menuItem(ic, label, href) {
-  return h('a', { href }, h('span', { class: 'ic' }, icon(ic, 19)), label, h('span', { class: 'arr' }, '›'));
+function menuItem(ic, label, href, value) {
+  return h('a', { href }, icon(ic, 19),
+    h('span', { class: 'menu-name' }, label), value || null, icon('chevron-right', 16));
 }
 
 /* ============================== 签到 ============================== */
+
+function accountRequired(expired = false) {
+  return h('div', { class: 'empty' },
+    h('p', null, expired ? '账号登录已过期' : '请先登录 JM 账号'),
+    h('a', { class: 'btn primary', href: '#/user' }, '前往登录'));
+}
 
 function signedRecord(record) {
   if (!record || typeof record !== 'object') return false;
@@ -601,12 +598,12 @@ export function signinView(root, ctx) {
     } catch (e) {
       if (loadController === controller) loadController = null;
       if (destroyed || isInactive(ctx) || controller.signal.aborted || isAbort(e) || seq !== refreshSeq) return;
-      content.replaceChildren(errorBox(e.message, load));
+      content.replaceChildren(e.status === 401 ? accountRequired(true) : errorBox(e.message, load));
       return;
     }
     if (!me) {
       if (loadController === controller) loadController = null;
-      location.hash = '#/user';
+      content.replaceChildren(accountRequired());
       return;
     }
 
@@ -620,7 +617,7 @@ export function signinView(root, ctx) {
       if (destroyed || isInactive(ctx) || controller.signal.aborted || seq !== refreshSeq) return;
     } catch (e) {
       if (destroyed || isInactive(ctx) || controller.signal.aborted || isAbort(e) || seq !== refreshSeq) return;
-      content.replaceChildren(errorBox(e.message, load));
+      content.replaceChildren(e.status === 401 ? accountRequired(true) : errorBox(e.message, load));
       return;
     } finally {
       if (loadController === controller) loadController = null;
@@ -638,49 +635,47 @@ export function signinView(root, ctx) {
     const hasRecognizedDates = flat.some((item) => recordDayKey(item.date, now.getFullYear()));
     const todayRecord = datedToday || (!hasRecognizedDates ? fallbackToday : null);
     const isTodaySigned = signedRecord(todayRecord);
-    const streakDays = signinStreak(flat, todayKey, fallbackIndex);
+    const streakDays = signinStreak(flat, isTodaySigned ? todayKey : previousDayKey(todayKey), fallbackIndex - (isTodaySigned ? 0 : 1));
     const canCheckIn = !isTodaySigned && data.daily_id != null && String(data.daily_id) !== '';
     const grid = h('div', { class: 'sign-grid' });
     flat.forEach((d, i) => {
       const signed = signedRecord(d);
-      const isToday = d === todayRecord || (todayRecord == null && i === new Date().getDate() - 1);
+      const isToday = d === todayRecord;
+      const key = recordDayKey(d.date, now.getFullYear());
+      const day = key ? Number(key.slice(-2)) : i + 1;
       grid.append(h('div', {
         class: 'd' + (signed ? ' signed' : '') + (d.bonus ? ' bonus' : '') + (isToday ? ' today' : ''),
         'aria-label': `${d.date || `第${i + 1}天`}${signed ? '，已签到' : '，未签到'}${isToday ? '，今天' : ''}`,
       },
-        h('b', null, signed ? icon('check', 16) : String(i + 1)),
-        h('span', null, (d.date || '').slice(5)),
+        h('b', null, String(day)),
+        h('span', null, signed ? icon('check', 14) : isToday ? '今天' : d.bonus ? '奖励' : ''),
       ));
     });
 
+    const result = h('div', { role: 'status', class: 'signin-result' });
     const btn = h('button', {
       class: 'btn primary block', type: 'button', disabled: !canCheckIn,
       onclick: async () => {
-        if (!canCheckIn) return;
+        if (!canCheckIn || btn.disabled) return;
         btn.disabled = true;
         btn.textContent = '签到中…';
         try {
           const res = await api.dailyCheck(me.uid, data.daily_id);
-          if (isInactive(ctx)) return;
-          toast((res.data && res.data.msg) || '签到成功');
+          if (destroyed || isInactive(ctx) || seq !== refreshSeq) return;
+          toast((res.data && res.data.msg) || '已提交签到');
           await load();
         } catch (e) {
-          if (!isInactive(ctx) && !isAbort(e)) {
-            toast(e.message);
-            btn.disabled = false;
-            btn.textContent = '立即签到';
-          }
-        } finally {
-          if (!isInactive(ctx) && btn.isConnected && btn.textContent === '签到中…') {
-            btn.disabled = false;
-            btn.textContent = '立即签到';
-          }
+          if (destroyed || isInactive(ctx) || seq !== refreshSeq || isAbort(e)) return;
+          if (e.status === 401) { content.replaceChildren(accountRequired(true)); return; }
+          btn.textContent = '签到结果未确认';
+          result.replaceChildren(h('p', null, '请先核对今天的签到状态。'),
+            h('button', { class: 'btn', type: 'button', onclick: load }, '刷新状态'));
         }
       },
     }, isTodaySigned ? '今日已签到' : canCheckIn ? '立即签到' : '签到暂不可用');
 
     content.replaceChildren(
-      h('div', { class: 'list-head' }, subpageBackLink('#/user', '个人中心'), h('h2', null, '每日签到')),
+      pageTitle('每日签到'),
       h('div', { class: 'card', style: 'padding:16px' },
         h('div', { class: 'signin-summary' },
           h('div', { class: `signin-status${isTodaySigned ? ' done' : canCheckIn ? ' ready' : ' unavailable'}` },
@@ -689,19 +684,28 @@ export function signinView(root, ctx) {
               h('b', null, isTodaySigned ? '今天已签到' : canCheckIn ? '今天还未签到' : '今天暂时无法签到'),
               h('span', null, data.event_name || '每日签到活动'))),
           h('div', { class: 'signin-streak' },
-            h('b', null, String(streakDays)), h('span', null, '连续天数'))),
+            h('b', null, String(streakDays)), h('span', null, isTodaySigned ? '连续天数' : '昨日连签'))),
+        btn, result,
+        data.three_days_coin != null ? h('div', { class: 'signin-reward' }, `连续 3 天可获得 ${data.three_days_coin} 金币`) : null,
         grid,
-        h('div', { class: 'signin-reward' }, `连续 3 天可获得 ${data.three_days_coin || 0} 金币`),
-        btn,
       ),
     );
   }
 
+  const unsubscribe = navigationState.subscribe(reason => {
+    if (destroyed || isInactive(ctx)) return;
+    if (reason === 'unauthorized') {
+      refreshSeq++;
+      loadController?.abort();
+      content.replaceChildren(accountRequired(true));
+    } else if (['auth', 'source', 'host', 'all'].includes(reason)) load();
+  });
   const removePullRefresh = installPullToRefresh(page, load);
   load();
   return () => {
     if (destroyed) return;
     destroyed = true;
+    unsubscribe();
     refreshSeq++;
     loadController?.abort();
     loadController = null;
@@ -1827,18 +1831,14 @@ export function myCommentsView(root, params, ctx) {
   const buildCommentNodes = (list) => list.map((c) => {
     const aid = String(c.AID || c.aid || '');
     const canOpen = /^\d+$/.test(aid);
-    const open = () => { if (canOpen) location.hash = `#/album/${aid}`; };
-    const item = h('div', {
-      class: 'comment-item', style: canOpen ? 'cursor:pointer' : '',
-      ...(canOpen ? { role: 'button', tabindex: '0', 'aria-label': `查看${c.name || '漫画'}详情`, onclick: open } : { 'aria-disabled': 'true' }),
+    return h(canOpen ? 'a' : 'article', {
+      class: 'comment-item', href: canOpen ? '#/album/' + aid : null,
     },
       h('div', { class: 'body' },
         h('div', { class: 'name' }, `《${c.name || '漫画 ' + aid}》`),
         h('div', { class: 'content' }, commentContentText(c.content)),
         h('div', { class: 'foot' }, fmtTime(c.addtime))),
     );
-    if (canOpen) item.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
-    return item;
   });
 
   const loadNext = async (seq = generation) => {
@@ -1873,6 +1873,7 @@ export function myCommentsView(root, params, ctx) {
       else finished = true;
     } catch (e) {
       if (!destroyed && seq === generation && !isInactive(ctx) && !controller.signal.aborted && !isAbort(e)) {
+        if (e.status === 401) { content.replaceChildren(accountRequired(true)); return; }
         const retry = () => { if (!destroyed && seq === generation && !loading) loadNext(seq); };
         if (nextPage === 1) listWrap.replaceChildren(errorBox(e.message, retry));
         else sentinel.replaceChildren(errorBox(e.message, retry));
@@ -1881,7 +1882,10 @@ export function myCommentsView(root, params, ctx) {
       if (requestController === controller) requestController = null;
       if (seq === generation) {
         loading = false;
-        if (observeAgain && !destroyed && !finished && !isInactive(ctx)) obs?.observe(sentinel);
+        if (observeAgain && !destroyed && !finished && !isInactive(ctx)) {
+          if (obs) obs.observe(sentinel);
+          else sentinel.replaceChildren(h('button', { class: 'btn block', type: 'button', onclick: () => loadNext(seq) }, '加载更多'));
+        }
       }
     }
   };
@@ -1897,7 +1901,7 @@ export function myCommentsView(root, params, ctx) {
     finished = false;
     uid = String(params.get('uid') || '');
     content.replaceChildren(
-      h('div', { class: 'list-head' }, subpageBackLink('#/user', '个人中心'), h('h2', null, '我的评论')),
+      pageTitle('我的评论'),
       commentListSkeleton(),
     );
 
@@ -1907,33 +1911,44 @@ export function myCommentsView(root, params, ctx) {
       try {
         const me = (await api.me(controller.signal)).user;
         if (destroyed || seq !== generation || isInactive(ctx) || controller.signal.aborted) return;
-        if (!me) { location.hash = '#/user'; return; }
+        if (!me) { content.replaceChildren(accountRequired()); return; }
         uid = String(me.uid || '');
       } catch (e) {
         if (destroyed || seq !== generation || isInactive(ctx) || controller.signal.aborted || isAbort(e)) return;
-        content.replaceChildren(errorBox(e.message, reload));
+        content.replaceChildren(e.status === 401 ? accountRequired(true) : errorBox(e.message, reload));
         return;
       } finally {
         if (requestController === controller) requestController = null;
       }
     }
 
-    if (destroyed || seq !== generation || !uid || isInactive(ctx)) return;
+    if (destroyed || seq !== generation || isInactive(ctx)) return;
+    if (!uid) { content.replaceChildren(errorBox('暂无可用的账号编号', reload)); return; }
     listWrap = h('div');
     sentinel = h('div');
-    content.replaceChildren(h('div', { class: 'list-head' }, subpageBackLink('#/user', '个人中心'), h('h2', null, '我的评论')), listWrap, sentinel);
-    obs = new IntersectionObserver((entries) => {
+    content.replaceChildren(pageTitle('我的评论'), listWrap, sentinel);
+    if (typeof IntersectionObserver === 'function') obs = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) loadNext(seq);
     }, { rootMargin: '300px' });
     await loadNext(seq);
   };
 
+  const unsubscribe = navigationState.subscribe(reason => {
+    if (destroyed || isInactive(ctx)) return;
+    if (reason === 'unauthorized') {
+      generation++;
+      requestController?.abort();
+      obs?.disconnect();
+      content.replaceChildren(accountRequired(true));
+    } else if (['auth', 'source', 'host', 'all'].includes(reason)) reload();
+  });
   const removePullRefresh = installPullToRefresh(page, reload);
   reload();
 
   return () => {
     if (destroyed) return;
     destroyed = true;
+    unsubscribe();
     generation++;
     if (obs) obs.disconnect();
     obs = null;
@@ -1954,143 +1969,149 @@ function commentListSkeleton(count = 4) {
 
 /* ============================== 设置 ============================== */
 
-export async function settingsView(root, ctx) {
-  const page = h('div', { class: 'page settings-page' });
-  page.append(h('div', { class: 'list-head' },
-    subpageBackLink('#/user', '个人中心'),
-    h('h2', null, '设置'),
-    h('p', { class: 'hint' }, '常用阅读、主题与线路偏好；高级安全与维护请前往完整功能中心。'),
-  ));
+// 同一个偏好目录服务设置和旧的 #/advanced 链接。离线时仅线路选择依赖网络。
+export function settingsView(root, ctx, legacy = false) {
+  const page = h('div', { class: 'page settings-page preferences-page' }, pageTitle('设置'));
+  const key = 'preferences:' + ctx?.entryId;
+  const token = navigationState.token();
+  const opened = new Set(ctx?.restoreScroll ? navigationState.get(key, 300_000)?.value || [] : []);
+  const panels = [];
+  function section(name, ...rows) {
+    return h('section', { class: 'setting-group' }, h('h2', null, name), ...rows);
+  }
+  function panel(name, ...rows) {
+    const details = h('details', { class: 'setting-group disclosure' },
+      h('summary', null, name, icon('chevron-down', 17)), ...rows);
+    details.open = legacy || opened.has(name);
+    panels.push([name, details]);
+    return details;
+  }
+  function link(label, href, value = '') {
+    return h('a', { class: 'pref-item', href },
+      h('span', { class: 'pref-name' }, label),
+      value ? h('span', { class: 'choice-value' }, value) : null, icon('chevron-right', 16));
+  }
+  function choice(label, field, choices, mapValue = value => value) {
+    const current = String(setting[field]);
+    return choiceButton(label, choices, current, {
+      className: 'pref-item', showLabel: true, onChange: value => {
+        const before = setting[field];
+        try { updateSetting({ [field]: mapValue(value) }); }
+        catch (_) {
+          setting[field] = before;
+          toast('未能保存偏好，请检查本机存储');
+          return false;
+        }
+      },
+    });
+  }
+  function toggle(...args) {
+    const row = toggleRow(...args);
+    row.classList.add('pref-item');
+    return row;
+  }
+  const recommendation = toggle('首页偏好推荐', 'preferenceRecommendEnabled', '关闭后不为推荐读取收藏。');
+  const source = choice('推荐来源', 'recommendSource', [['builtin', '收藏标签'], ['network', '账号网络首页']]);
+  source.hidden = !setting.preferenceRecommendEnabled;
+  recommendation.addEventListener('change', () => { source.hidden = !setting.preferenceRecommendEnabled; });
+  const host = h('div', { class: 'host-config' });
+  const foot = h('div', { class: 'settings-footnote' });
+  const palette = PALETTES.find(([value]) => setting.palette === value)?.[1] || '默认';
+  const hiddenTags = Array.isArray(setting.blockedTagList) ? setting.blockedTagList.length : 0;
+
+  page.append(h('div', { class: 'preferences' },
+    section('阅读',
+      choice('默认阅读模式', 'readMode', [
+        ['scroll', '连续滚动'], ['page', '向右翻页'], ['pageReverse', '向左翻页（RTL）'], ['tap', '纯点击翻页'],
+      ]),
+      choice('翻页适配', 'pageFit', [['contain', '完整显示'], ['width', '适配宽度']]),
+      choice('桌面长卷宽度', 'scrollWidth', [
+        ['narrow', '紧凑 · 720 px'], ['standard', '标准 · 880 px'], ['wide', '宽栏 · 1100 px'], ['full', '铺满窗口'],
+      ]),
+      choice('阅读预加载', 'prefetchCount', [1, 3, 5, 8].map(n => [String(n), n + ' 页']), Number)),
+    section('外观',
+      choice('主题', 'theme', [['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']]),
+      link('配色与网格列数', '#/palette', palette)),
+    section('内容',
+      link('标签屏蔽与排除模板', '#/blocked-tags', hiddenTags ? '全局 ' + hiddenTags + ' 个' : ''),
+      recommendation, source),
+    section('隐私',
+      toggle('隐藏最近记录', 'hideRecent', '隐藏首页续读和最近搜索，不删除记录。'),
+      link('应用锁与隐私伪装', '#/security', setting.appLockEnabled ? '已上锁' : ''),
+      h('button', { type: 'button', class: 'pref-item pref-clear', onclick: async event => {
+        const count = getLocalHistory().length;
+        if (!await confirmDialog({
+          title: '清空本机阅读记录？', trigger: event.currentTarget,
+          message: `将清空本设备的 ${count} 条阅读记录和章节进度。不会删除账号历史或离线作品，清空后不可恢复。`,
+          confirmText: '清空本机', danger: true,
+        }) || isInactive(ctx)) return;
+        try { clearLocalHistory(); toast('本机阅读记录已清空'); }
+        catch (_) { toast('未能全部清空，请核对本机历史'); }
+      } }, '清空本机阅读记录')),
+    section('设备与数据',
+      link('离线阅读与下载', '#/downloads'),
+      link('存储与缓存', '#/cache'),
+      link('备份与恢复', '#/backup')),
+    panel('工具与快捷操作',
+      link('识别漫画编号', '#/extract'),
+      toggle('粘贴时检测编号', 'clipboardAutoDetectEnabled', '不会主动读取系统剪贴板。'),
+      toggle('自动签到', 'autoSignInEnabled', '登录后启动时检查当天状态。'),
+      link('AI 对话', '#/ai'), link('对话人格', '#/personas'),
+      toggle('在“我的”显示 AI', 'showAiEntry')),
+    panel('图片与线路',
+      choice('图片分流', 'shunt', [1, 2, 3, 4].map(n => [String(n), '线路 ' + n])),
+      choice('正文图片', 'imageDirect', [['auto', '直连优先'], ['off', '仅服务器代理']]),
+      h('p', { class: 'pref-note' }, '直连时图片 CDN 可看到你的 IP，失败后自动改用服务器代理。'),
+      host),
+    section('帮助与维护',
+      link('反馈留言', '#/feedback'),
+      link('关于与更新', '#/about'),
+      link('网络诊断', '#/network', '维护'),
+      link('运行日志', '#/logs', '维护')),
+  ), foot);
   root.append(page);
 
-  let cfg;
-  try {
-    cfg = await api.config(ctx && ctx.signal);
-    if (isInactive(ctx)) return;
-  } catch (e) {
-    if (isInactive(ctx) || isAbort(e)) return;
-    page.append(errorBox(e.message), guestLinks(e));
-    return;
-  }
-
-  /* 主题 */
-  const themeSel = selectRow('主题外观', [['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']], setting.theme,
-    (v) => updateSetting({ theme: v }));
-
-  /* 阅读模式 */
-  const modeSel = selectRow('默认阅读模式', [
-    ['scroll', '连续滚动'], ['page', '向右翻页'], ['pageReverse', '向左翻页（RTL）'], ['tap', '纯点击翻页'],
-  ], setting.readMode,
-    (v) => updateSetting({ readMode: v }));
-
-  /* 桌面滚动栏宽 */
-  const scrollWidthSel = selectRow('桌面滚动栏宽', [
-    ['narrow', '紧凑（720px）'], ['standard', '标准（880px）'], ['wide', '宽栏（1100px）'], ['full', '铺满窗口'],
-  ], setting.scrollWidth || 'standard',
-    (v) => updateSetting({ scrollWidth: v }));
-
-  /* 翻页适配 */
-  const fitSel = selectRow('翻页适配方式', [['contain', '完整显示'], ['width', '适配宽度']], setting.pageFit,
-    (v) => updateSetting({ pageFit: v }));
-
-  /* 预加载 */
-  const preSel = selectRow('阅读预加载数量', [['1', '1 页'], ['3', '3 页'], ['5', '5 页'], ['8', '8 页']], String(setting.prefetchCount),
-    (v) => updateSetting({ prefetchCount: Number(v) }));
-
-  /* 图片分流 */
-  const shuntSel = selectRow('图片分流线路', [['1', '线路 1'], ['2', '线路 2'], ['3', '线路 3'], ['4', '线路 4']], String(setting.shunt),
-    (v) => updateSetting({ shunt: v }));
-
-  /* 章节图片直连 */
-  const directSel = selectRow('章节图片加载方式', [
-    ['auto', '直连优先（失败自动走服务器）'], ['off', '始终经服务器代理'],
-  ], setting.imageDirect === 'off' ? 'off' : 'auto',
-    (v) => updateSetting({ imageDirect: v }));
-
-  /* API 域名（保存到本浏览器会话，不影响其他访客；环境变量锁定时不可改） */
-  const hostOptions = [
-    ['', '自动（默认线路）'],
-    ...(Array.isArray(cfg.apiHosts) ? cfg.apiHosts : []).map((hh) => [hh, hh.replace(/^https?:\/\/(www\.)?/, '')]),
-  ];
-  const hostSel = h('select', { class: 'input', disabled: !!cfg.apiHostLocked },
-    hostOptions.map(([v, l]) => h('option', { value: v, selected: v === cfg.currentApiHost }, l)));
-  hostSel.addEventListener('change', async () => {
-    hostSel.disabled = true;
+  async function loadHosts() {
+    foot.replaceChildren();
+    host.replaceChildren(h('p', { class: 'pref-note', role: 'status' }, '正在读取线路…'));
     try {
-      await api.setApiHost(hostSel.value, ctx && ctx.signal);
+      const cfg = await api.config(ctx?.signal);
       if (isInactive(ctx)) return;
-      toast(hostSel.value ? 'API 域名已切换（仅本浏览器生效）' : '已恢复自动线路');
+      let current = cfg.currentApiHost || '';
+      const options = [['', '自动'], ...(Array.isArray(cfg.apiHosts) ? cfg.apiHosts : [])
+        .filter(value => typeof value === 'string' && value)
+        .map(value => [value, value.replace(/^https?:\/\/(www\.)?/, '')])];
+      if (current && !options.some(([value]) => current === value)) options.push([current, current]);
+      const select = h('select', { class: 'input', 'aria-label': 'API 域名', disabled: !!cfg.apiHostLocked },
+        options.map(([v, label]) => h('option', { value: v, selected: v === current }, label)));
+      const note = h('p', { class: 'pref-note', role: 'status' }, cfg.apiHostLocked
+        ? '服务器已固定 API 域名。' : '切换只影响本浏览器，接口故障时会尝试备用线路。');
+      select.addEventListener('change', async () => {
+        if (select.disabled || select.value === current) return;
+        select.disabled = true;
+        try {
+          await api.setApiHost(select.value, ctx?.signal);
+          if (isInactive(ctx)) return;
+          current = select.value;
+          note.textContent = current ? 'API 域名已切换，仅对本浏览器生效。' : '已恢复自动线路。';
+        } catch (e) {
+          if (isInactive(ctx) || isAbort(e)) return;
+          select.value = current;
+          note.textContent = '未确认切换结果，请重新读取当前线路。';
+          note.append(h('button', { class: 'btn', type: 'button', onclick: loadHosts }, '重新读取'));
+          return;
+        }
+        select.disabled = !!cfg.apiHostLocked;
+      });
+      host.replaceChildren(h('label', { class: 'pref-item' }, h('span', { class: 'pref-name' }, 'API 域名'), select), note);
+      foot.textContent = 'JM Web' + (cfg.apiVersion ? ' · API v' + cfg.apiVersion : '');
+      foot.append(h('br'), '仅供学习研究，请在 24 小时内自觉评估使用风险');
     } catch (e) {
-      if (!isInactive(ctx) && !isAbort(e)) toast(e.message);
-    } finally {
-      if (!isInactive(ctx)) hostSel.disabled = !!cfg.apiHostLocked;
+      if (isInactive(ctx) || isAbort(e)) return;
+      host.replaceChildren();
+      foot.replaceChildren(errorBox('无法读取线路，本机偏好仍可设置。', loadHosts));
     }
-  });
-
-  page.append(
-    h('div', { class: 'setting-group' },
-      h('div', { class: 'setting-item setting-section-title' }, h('div', { class: 'lab' }, '快捷入口')),
-      h('div', { class: 'setting-item setting-actions-wrap' },
-        h('a', { class: 'btn', href: '#/advanced' }, icon('layout-grid', 16), '完整功能中心'),
-        h('a', { class: 'btn', href: '#/palette' }, icon('sparkles', 16), '调色板与布局'),
-        h('a', { class: 'btn', href: '#/downloads' }, icon('download', 16), '下载与离线缓存'),
-        h('a', { class: 'btn', href: '#/ai' }, icon('message-square', 16), 'AI 对话')),
-    ),
-    h('div', { class: 'setting-group' },
-      h('div', { class: 'setting-item setting-section-title' }, h('div', { class: 'lab' }, '外观')),
-      themeSel,
-    ),
-    h('div', { class: 'setting-group' },
-      h('div', { class: 'setting-item setting-section-title' }, h('div', { class: 'lab' }, '阅读偏好')),
-      modeSel,
-      scrollWidthSel,
-      fitSel,
-      preSel,
-    ),
-    h('div', { class: 'setting-group' },
-      h('div', { class: 'setting-item setting-section-title' }, h('div', { class: 'lab' }, '网络与线路')),
-      shuntSel,
-      directSel,
-      h('div', { class: 'setting-item' }, h('div', { class: 'hint' },
-        '直连时由浏览器直接从图片 CDN 下载，CDN 可看到你的 IP；当前网络无法直连时自动改走服务器。')),
-      h('div', { class: 'setting-item' },
-        h('div', { class: 'setting-row' },
-          h('div', null, h('div', { class: 'lab', style: 'margin-bottom:0' }, 'API 域名')),
-          hostSel),
-        h('div', { class: 'hint', style: 'margin-top:6px' }, cfg.apiHostLocked
-          ? 'API 域名已由服务器环境变量 JM_API_BASE 固定'
-          : '切换仅对本浏览器生效；接口请求失败时会自动尝试其他域名')),
-    ),
-  );
-
-  // 清除本地数据
-  page.append(h('div', { class: 'setting-group' },
-    h('button', {
-      class: 'setting-item btn ghost', style: 'color:var(--danger)',
-      onclick: async () => {
-        const ok = await confirmDialog({
-          title: '清空本地阅读记录',
-          message: '确定清空本设备保存的所有阅读历史与章节进度吗？此操作不可恢复。',
-          confirmText: '清空记录',
-          danger: true,
-        });
-        if (!ok) return;
-        clearLocalHistory();
-        toast('本地阅读记录已清空');
-      },
-    }, icon('trash-2', 16), '清空本地阅读记录'),
-  ));
-
-  page.append(h('div', { class: 'settings-footnote' },
-    `JM Web · 协议参照 jmcomic-next / jm-mobile（API v${cfg.apiVersion}）`, h('br'),
-    '仅供学习研究，请在 24 小时内自觉评估使用风险'));
-}
-
-function selectRow(label, options, current, onChange) {
-  const sel = h('select', { class: 'input' },
-    options.map(([v, l]) => h('option', { value: v, selected: v === current }, l)));
-  sel.addEventListener('change', () => onChange(sel.value));
-  return h('label', { class: 'setting-item setting-row' },
-    h('div', null, h('div', { class: 'lab', style: 'margin-bottom:0' }, label)),
-    sel);
+  }
+  loadHosts();
+  return () => navigationState.save(key, panels.filter(([, node]) => node.open).map(([name]) => name), { token });
 }

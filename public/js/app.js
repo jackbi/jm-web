@@ -1,6 +1,6 @@
 // 应用外壳与路由：顶栏（桌面导航）/ 底部 Tab（手机）/ 各页面挂载
 import { applyTheme, setting } from './store.js';
-import { api, prefetchBootHome, markBootSeen, primeBootMe, commentAvatarSrc } from './api.js';
+import { api, prefetchBootHome, markBootSeen, primeBootMe, commentAvatarSrc, navigationState } from './api.js';
 import { startAnalytics, trackPage } from './analytics-client.js';
 import { h, toast, errorBox, loadingBox, routeErrorMessage, disposeImageRetries, observeImageRetries } from './ui.js';
 import { icon, brandLogo } from './icons.js';
@@ -9,7 +9,7 @@ import { registerOfflineWorker } from './offline.js';
 import { NAV_STATE_KEY, hashRouteKey, rememberRouteEntry, backWithinApp } from './navigation.js';
 // advanced.js 承载本地应用锁，必须在任何网络探测前就绪，因此保持静态导入。
 import {
-  advancedHubView, blockedTagsView, paletteView, securityView, backupView, personasView,
+  blockedTagsView, paletteView, securityView, backupView, personasView,
   aiView, networkView, logsView, extractCodeView, cacheView, aboutView,
   prepareAdvancedRuntime, installAdvancedRuntime, isLocalAppLocked,
 } from './advanced.js';
@@ -164,8 +164,7 @@ const topbar = h('div', { id: 'topbar' }, backAction,
   h('div', { class: 'spacer' }),
   h('a', { class: 'icon-btn mobile-search', href: '#/search', title: '搜索', 'aria-label': '打开搜索' }, icon('search', 21)),
   h('a', { class: 'icon-btn top-history', href: '#/local-history', title: '阅读历史', 'aria-label': '阅读历史' }, icon('history', 21)),
-  h('a', { class: 'icon-btn', href: '#/analytics', dataset: { topAction: 'analytics' }, title: '数据统计', 'aria-label': '打开数据统计' }, icon('chart', 20)),
-  h('button', { class: 'icon-btn', dataset: { topAction: 'settings' }, title: '设置', 'aria-label': '打开设置', onclick: () => { location.hash = '#/settings'; } }, icon('settings', 20)),
+  h('a', { class: 'icon-btn', href: '#/settings', dataset: { topAction: 'settings' }, title: '设置', 'aria-label': '打开设置' }, icon('settings', 20)),
 );
 
 /* ---------- 底部 Tab（手机） ---------- */
@@ -205,7 +204,7 @@ const routes = [
   { re: /^\/watch-history\/?$/, view: lazyView(loadUser, (mod, r, _m, _q, ctx) => mod.watchHistoryView(r, ctx)) },
   { re: /^\/local-history\/?$/, view: lazyView(loadUser, (mod, r, _m, _q, ctx) => mod.localHistoryView(r, ctx)) },
   { re: /^\/my-comments\/?$/, view: lazyView(loadUser, (mod, r, _m, q, ctx) => mod.myCommentsView(r, q, ctx)) },
-  { re: /^\/advanced\/?$/, view: (r) => advancedHubView(r) },
+  { re: /^\/advanced\/?$/, view: lazyView(loadUser, (mod, r, _m, _q, ctx) => mod.settingsView(r, ctx, true)) },
   { re: /^\/blocked-tags\/?$/, view: (r) => blockedTagsView(r) },
   { re: /^\/palette\/?$/, view: (r) => paletteView(r) },
   { re: /^\/security\/?$/, view: (r) => securityView(r) },
@@ -529,7 +528,7 @@ const pageTitles = {
   category: '分类', week: '每周必看', user: '我的', favorites: '书架',
   'local-history': '书架', 'watch-history': '书架', downloads: '书架', album: '作品详情',
   'category/list': '分类', 'promote/list': '专题', signin: '每日签到', 'my-comments': '我的评论',
-  settings: '设置', advanced: '功能中心', 'blocked-tags': '内容偏好', palette: '外观与配色',
+  settings: '设置', advanced: '设置', 'blocked-tags': '内容偏好', palette: '外观与配色',
   security: '应用锁', backup: '备份与恢复', cache: '存储管理', personas: '对话人格',
   network: '网络设置', logs: '运行日志', extract: '识别编号', feedback: '反馈留言',
   about: '关于', analytics: '数据统计', popular: '本站人气',
@@ -546,8 +545,8 @@ function highlightNav(path, searchParams = null) {
   backAction.hidden = primary || key === 'read';
   backAction.dataset.parent = key === 'category/list' ? '#/category'
     : ['home', 'album', 'promote/list', 'search', 'category', 'week'].includes(key) ? '#/'
-    : ['network', 'logs', 'security', 'backup', 'blocked-tags', 'palette', 'cache'].includes(key) ? '#/settings'
-    : key === 'popular' ? '#/analytics' : '#/user';
+    : ['network', 'logs', 'security', 'backup', 'blocked-tags', 'palette', 'cache', 'about', 'extract'].includes(key) ? '#/settings'
+    : key === 'personas' ? '#/ai' : key === 'popular' ? '#/analytics' : '#/user';
   if (path.startsWith('/search') || setting.hideRecent) {
     // 实际的搜索草稿由搜索页和历史条目持有，不把它带到首页或其他公开位置。
     searchInput.value = '';
@@ -564,8 +563,7 @@ function highlightNav(path, searchParams = null) {
     if (isActive) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  const topActionActive = (path.startsWith('/analytics') || path.startsWith('/popular')) ? 'analytics'
-    : path.startsWith('/settings') ? 'settings'
+  const topActionActive = ['settings', 'advanced'].includes(key) ? 'settings'
     : path.startsWith('/search') ? 'search'
     : '';
   document.querySelectorAll('#topbar .icon-btn[data-top-action]').forEach((btn) => {
@@ -689,6 +687,14 @@ async function refreshAvatar() {
   } catch (_) {}
 }
 
-window.addEventListener('jmw-auth-changed', refreshAvatar);
+navigationState.subscribe(reason => {
+  if (reason !== 'unauthorized') return;
+  avatarRefreshSeq++;
+  avatarMini.replaceChildren(icon('user', 16));
+});
+window.addEventListener('jmw-auth-changed', event => {
+  // 已收到明确失效通知时不能靠旧 /me 重新展示资料，或触发“校准收藏 → 401 → 重取资料”的循环。
+  if (!event.detail?.expired) refreshAvatar();
+});
 
 boot();

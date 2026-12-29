@@ -368,9 +368,10 @@ export function bookViewButton(page, scope) {
 }
 
 /** 入口始终显示当前值；面板中的导航项仍然是可开新标签页的链接。 */
-export function choiceButton(label, choices, current, { href, onChange, className = '' } = {}) {
+export function choiceButton(label, choices, current, { href, onChange, className = '', showLabel = false } = {}) {
   const value = choices.find(([key]) => key === current)?.[1] || choices[0]?.[1] || label;
-  return h('button', {
+  const display = h('span', { class: 'choice-value' }, value);
+  const button = h('button', {
     class: 'tool-action ' + className, type: 'button', 'aria-haspopup': 'dialog',
     'aria-label': label + '：' + value,
     onclick: event => {
@@ -380,13 +381,18 @@ export function choiceButton(label, choices, current, { href, onChange, classNam
           if (!e.button && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) dialog.close();
         } } : { type: 'button', onclick: () => {
           dialog.close();
-          if (key !== current) onChange(key);
+          if (key !== current && onChange(key) !== false && showLabel) {
+            current = key;
+            display.textContent = name;
+            button.setAttribute('aria-label', label + '：' + name);
+          }
         } }),
       }, h('span', null, name), key === current && icon('check', 18)));
       const dialog = openModal({ title: label, className: 'choice-sheet', body: rows, trigger: event.currentTarget,
         initialFocus: rows[choices.findIndex(([key]) => key === current)] || rows[0] });
     },
-  }, h('span', null, value), icon('chevron-down', 15));
+  }, showLabel ? h('span', { class: 'pref-name' }, label) : null, display, icon('chevron-down', 15));
+  return button;
 }
 
 /** 封面卡片（3:4 封面 + 两行标题） */
@@ -686,12 +692,11 @@ export function loadingBox(text = '加载中…') {
     h('div', { class: 'spinner', 'aria-hidden': 'true' }), h('div', null, text));
 }
 
-/** 二级/三级子页面统一返回导航条（适配 PWA 独立窗口与深层子页） */
-export function subpageBackLink(href = '#/user', label = '返回上一级') {
-  return h('a', { class: 'subpage-back', href },
-    icon('chevron-left', 16),
-    h('span', null, label),
-  );
+/** 所有普通子页由路由外壳提供返回动作和窄屏标题，不再重复渲染父级箭头。 */
+export function pageTitle(title, subtitle = '') {
+  return h('div', { class: 'list-head route-heading' },
+    h('h1', { class: 'browse-title' }, title),
+    subtitle ? h('p', { class: 'hint' }, subtitle) : null);
 }
 
 let modalSeq = 0;

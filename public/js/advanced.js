@@ -2,7 +2,7 @@
 import { api } from './api.js';
 import { backWithinApp } from './navigation.js';
 import {
-  h, toast, errorBox, loadingBox, shouldAutoFocusEditable, confirmDialog, promptDialog, subpageBackLink,
+  h, toast, errorBox, loadingBox, shouldAutoFocusEditable, confirmDialog, promptDialog, pageTitle, choiceButton,
   closeAllModals,
 } from './ui.js';
 import { icon } from './icons.js';
@@ -132,28 +132,20 @@ function safeUpdateUrl(value) {
   }
 }
 
-function pageTitle(title, subtitle = '', backHref = '#/advanced', backLabel = '完整功能中心') {
-  return h('div', { class: 'list-head' },
-    backHref ? subpageBackLink(backHref, backLabel) : null,
-    h('h2', null, title),
-    subtitle ? h('p', { class: 'hint' }, subtitle) : null,
-  );
-}
-
 function groupTitle(title) {
   return h('div', { class: 'setting-item setting-section-title' }, h('div', { class: 'lab' }, title));
 }
 
-function menuLink(label, href, description = '') {
-  return h('a', { class: 'setting-item advanced-link', href },
-    h('div', null, h('div', { class: 'lab' }, label), description ? h('div', { class: 'hint' }, description) : null),
-    h('span', { class: 'arr', 'aria-hidden': 'true' }, '›'));
-}
-
-function toggleRow(label, key, description = '') {
-  const input = h('input', { type: 'checkbox', checked: !!setting[key] });
+export function toggleRow(label, key, description = '') {
+  const input = h('input', { type: 'checkbox', 'aria-label': label, checked: !!setting[key] });
   input.addEventListener('change', () => {
-    updateSetting({ [key]: input.checked });
+    const previous = !!setting[key];
+    try { updateSetting({ [key]: input.checked }); }
+    catch (_) {
+      setting[key] = input.checked = previous;
+      toast('无法保存此设置，请检查浏览器的存储权限');
+      return;
+    }
     if (key === 'autoSignInEnabled') {
       if (input.checked && !unlockedTasksDeferred) runUnlockedTasks();
       else if (!input.checked) autoSignInStarted = false;
@@ -163,58 +155,17 @@ function toggleRow(label, key, description = '') {
     h('div', null, h('div', { class: 'lab' }, label), description ? h('div', { class: 'hint' }, description) : null), input);
 }
 
-export function advancedHubView(root) {
-  const recommendToggle = h('input', { type: 'checkbox', checked: !!setting.preferenceRecommendEnabled });
-  const recommendSource = h('select', { class: 'input', disabled: !setting.preferenceRecommendEnabled },
-    h('option', { value: 'builtin', selected: setting.recommendSource !== 'network' }, '收藏标签（内置搜索）'),
-    h('option', { value: 'network', selected: setting.recommendSource === 'network' }, '账号网络首页'));
-  recommendToggle.onchange = () => {
-    updateSetting({ preferenceRecommendEnabled: recommendToggle.checked });
-    recommendSource.disabled = !recommendToggle.checked;
-  };
-  recommendSource.onchange = () => updateSetting({ recommendSource: recommendSource.value === 'network' ? 'network' : 'builtin' });
-  const page = h('div', { class: 'page settings-page advanced-hub-page' },
-    pageTitle('完整功能中心', 'Web 等价实现集中在这里；设备专属能力会使用浏览器标准 API。', '#/user', '个人中心'),
-    h('div', { class: 'setting-group' },
-      groupTitle('内容与智能'),
-      menuLink('缓存与离线下载', '#/downloads', '后台任务、离线阅读、导出与缓存清理'),
-      menuLink('AI 对话', '#/ai', '多会话、人格、流式回答、联网搜索'),
-      menuLink('人格面具', '#/personas', '设置 AI 的名称、职业、性格与输出格式'),
-    ),
-    h('div', { class: 'setting-group' },
-      groupTitle('个性化与隐私'),
-      menuLink('标签排除', '#/blocked-tags', '搜索排除模板与首页内容过滤'),
-      menuLink('调色板与布局', '#/palette', '预设/自定义颜色与各页面网格列数'),
-      menuLink('应用锁与隐私', '#/security', 'PIN、图案、设备生物识别及隐私模式'),
-      menuLink('数据备份与恢复', '#/backup', 'JSON 或 AES-GCM 加密备份'),
-    ),
-    h('div', { class: 'setting-group' },
-      groupTitle('连接与维护'),
-      menuLink('网络与 DoH', '#/network', 'DNS over HTTPS、线路测速与数据源状态'),
-      menuLink('缓存维护', '#/cache', '空间统计、完整性检查和清理'),
-      menuLink('提取漫画编码', '#/extract', '从剪贴板或文本中识别 JM 编号'),
-      menuLink('运行日志', '#/logs', '查看服务器最近请求和错误'),
-      menuLink('更新与关于', '#/about', '版本、健康状态与更新检查'),
-    ),
-    h('div', { class: 'setting-group' },
-      groupTitle('自动化与入口'),
-      h('div', { class: 'setting-item' }, toggleRow('自动签到', 'autoSignInEnabled', '已登录时启动后检查当天状态并自动签到。')),
-      h('div', { class: 'setting-item' }, toggleRow('剪贴板编号检测', 'clipboardAutoDetectEnabled', '粘贴文本时识别 JM 编号；不会在进入页面或切回前台时主动读取系统剪贴板。')),
-      h('div', { class: 'setting-item' }, toggleRow('在“我的”显示 AI 入口', 'showAiEntry')),
-      h('div', { class: 'setting-item' }, h('label', { class: 'setting-row toggle-row' },
-        h('div', null, h('div', { class: 'lab' }, '首页偏好推荐'),
-          h('div', { class: 'hint' }, '登录后从有限收藏样本生成；关闭时不发起额外请求。')), recommendToggle),
-        h('label', { class: 'setting-row', style: 'margin-top:10px' }, h('span', { class: 'hint' }, '推荐来源'), recommendSource)),
-    ),
-  );
-  root.append(page);
-}
+// 通用偏好已合并到 user.js；#/advanced 与 #/settings 共享同一实现。
+export const PALETTES = [
+  ['default', '默认'], ['ocean', '海洋'], ['sunset', '日落'],
+  ['forest', '森林'], ['lavender', '薰衣草'], ['custom', '自定义'],
+];
 
 /* ------------------------------ 标签排除 ------------------------------ */
 
 function tagEditor(title, key, description) {
   const wrap = h('div', { class: 'setting-item tag-editor' });
-  const input = h('input', { class: 'input', placeholder: '输入标签，回车添加' });
+  const input = h('input', { class: 'input', 'aria-label': title, placeholder: '输入标签，回车添加' });
   const chips = h('div', { class: 'chips' });
   const render = () => {
     chips.replaceChildren(...(Array.isArray(setting[key]) ? setting[key] : []).map((tag) => h('button', {
@@ -226,10 +177,14 @@ function tagEditor(title, key, description) {
   const add = () => {
     const value = input.value.trim();
     if (!value) return;
-    const next = [...new Set([...(Array.isArray(setting[key]) ? setting[key] : []), value])].slice(0, 100);
+    const next = [...new Set([...(Array.isArray(setting[key]) ? setting[key] : []), value])];
+    if (next.length > 100) return toast('最多保存 100 个标签');
     updateSetting({ [key]: next }); input.value = ''; render();
   };
-  input.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); add(); } });
+  input.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
+    if (event.key === 'Enter') { event.preventDefault(); add(); }
+  });
   wrap.append(h('div', { class: 'lab' }, title), h('div', { class: 'hint' }, description),
     h('div', { class: 'setting-inline-form' }, input, h('button', { class: 'btn', type: 'button', onclick: add }, '添加')), chips);
   render();
@@ -238,24 +193,36 @@ function tagEditor(title, key, description) {
 
 export function blockedTagsView(root) {
   const page = h('div', { class: 'page settings-page' },
-    pageTitle('标签排除'),
-    h('div', { class: 'setting-group' }, tagEditor('全局排除标签', 'blockedTagList', '搜索和列表默认隐藏这些标签的漫画。')),
+    pageTitle('内容偏好', '全局屏蔽与首页过滤会持续生效。仅本次搜索不想看到的标签，在搜索页排除即可。'),
+    h('div', { class: 'setting-group' }, tagEditor('全局屏蔽', 'blockedTagList', '搜索和列表默认隐藏这些标签的漫画。')),
     h('div', { class: 'setting-group' }, tagEditor('首页排除标签', 'homeExcludedTags', '仅过滤首页推荐。')),
   );
   const templates = h('div', { class: 'setting-group' });
   const renderTemplates = () => {
-    templates.replaceChildren(h('div', { class: 'setting-item' }, h('div', { class: 'lab' }, '排除模板')));
+    templates.replaceChildren(h('div', { class: 'setting-item' },
+      h('div', { class: 'lab' }, '搜索排除模板'), h('div', { class: 'hint' }, '仅在搜索时选用，不会自动加入全局屏蔽。')));
     const list = Array.isArray(setting.blockedTagTemplateList) ? setting.blockedTagTemplateList : [];
-    list.forEach((item, index) => templates.append(h('div', { class: 'setting-item setting-row' },
-      h('div', null, h('div', { class: 'lab' }, item.name || `模板 ${index + 1}`), h('div', { class: 'hint' }, (item.tags || []).join('、'))),
-      h('button', { class: 'btn ghost', onclick: () => { updateSetting({ blockedTagTemplateList: list.filter((_, i) => i !== index) }); renderTemplates(); } }, '删除'))));
-    const name = h('input', { class: 'input', placeholder: '模板名' });
-    const tags = h('input', { class: 'input', placeholder: '标签，用逗号分隔' });
+    list.forEach((item, index) => {
+      const tags = item?.tagList || item?.tags;
+      const label = String(item?.name || '模板 ' + (index + 1));
+      templates.append(h('div', { class: 'setting-item template-row' },
+        h('div', null, h('div', { class: 'lab' }, label),
+          h('div', { class: 'hint' }, Array.isArray(tags) ? tags.map(String).join('、') : String(tags || ''))),
+        h('button', { class: 'btn ghost', type: 'button', 'aria-label': '删除模板 ' + label, onclick: async e => {
+          if (!await confirmDialog({ title: '删除搜索模板？', trigger: e.currentTarget, message: label, danger: true, confirmText: '删除' })
+              || !templates.isConnected || setting.blockedTagTemplateList !== list) return;
+          updateSetting({ blockedTagTemplateList: list.filter((_, i) => i !== index) });
+          renderTemplates();
+        } }, '删除')));
+    });
+    const name = h('input', { class: 'input', 'aria-label': '模板名', placeholder: '模板名' });
+    const tags = h('input', { class: 'input', 'aria-label': '模板标签', placeholder: '标签，用逗号分隔' });
     templates.append(h('div', { class: 'setting-item' }, h('div', { style: 'display:grid;gap:8px' }, name, tags,
       h('button', { class: 'btn', onclick: () => {
         const item = { name: name.value.trim(), tags: tags.value.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) };
         if (!item.name || !item.tags.length) return toast('请输入模板名和标签');
-        updateSetting({ blockedTagTemplateList: [...list, item].slice(0, 30) }); renderTemplates();
+        if (list.length >= 30) return toast('最多保存 30 个模板');
+        updateSetting({ blockedTagTemplateList: [...list, item] }); renderTemplates();
       } }, '保存模板'))));
   };
   renderTemplates();
@@ -267,20 +234,20 @@ export function blockedTagsView(root) {
 
 export function paletteView(root) {
   const page = h('div', { class: 'page settings-page' }, pageTitle('调色板与布局'));
-  const presets = [['default', '默认'], ['ocean', '海洋'], ['sunset', '日落'], ['forest', '森林'], ['lavender', '薰衣草'], ['custom', '自定义']];
-  const preset = h('select', { class: 'input' }, presets.map(([value, label]) => h('option', { value, selected: setting.palette === value }, label)));
+  const preset = h('select', { class: 'input', 'aria-label': '配色预设' },
+    PALETTES.map(([value, label]) => h('option', { value, selected: setting.palette === value }, label)));
   preset.onchange = () => {
     updateSetting({ palette: preset.value });
     renderColors();
+    custom.open = preset.value === 'custom';
   };
   const colorWrap = h('div', { class: 'setting-item palette-colors' });
   const renderColors = () => {
     const current = setting.customColors || {};
     colorWrap.replaceChildren(
-      h('div', { class: 'lab' }, '自定义四色'),
       h('div', { class: 'hint', style: 'margin-bottom:8px' }, '拖动或选取任一颜色将自动切换至“自定义”预设，并实时同步全站主色、强调色与氛围背景。'),
       ...[
-        ['primary', '主色（按钮与激活态）'], ['secondary', '辅助色（强调与次级徽标）'], ['tertiary', '第三色（环境光晕）'], ['error', '错误与危险警示色'],
+        ['primary', '主色（按钮与激活态）'], ['secondary', '辅助色（强调与次级徽标）'], ['tertiary', '第三色（辅助标记）'], ['error', '错误与危险警示色'],
       ].map(([key, label]) => {
         const input = h('input', { type: 'color', value: current[key] || '#e5588a' });
         input.oninput = () => {
@@ -292,14 +259,20 @@ export function paletteView(root) {
     );
   };
   renderColors();
-  page.append(h('div', { class: 'setting-group' }, h('div', { class: 'setting-item setting-row' }, h('div', { class: 'lab' }, '配色预设'), preset), colorWrap));
-  const grid = h('div', { class: 'setting-group' }, h('div', { class: 'setting-item' }, h('div', { class: 'lab' }, '网格列数'), h('div', { class: 'hint' }, '0 表示响应式自适应。')));
-  for (const [key, label] of [['homeGridColumns', '首页'], ['collectGridColumns', '收藏'], ['downloadGridColumns', '缓存'], ['historyGridColumns', '历史'], ['searchGridColumns', '搜索']]) {
-    const input = h('input', { class: 'input', type: 'number', min: 0, max: 6, value: Number(setting[key]) || 0 });
-    input.onchange = () => updateSetting({ [key]: Math.max(0, Math.min(6, Number(input.value) || 0)) });
-    grid.append(h('label', { class: 'setting-item setting-row' }, label, input));
+  const custom = h('details', { class: 'disclosure custom-palette' },
+    h('summary', null, '自定义四色', icon('chevron-down', 16)), colorWrap);
+  custom.open = preset.value === 'custom';
+  page.append(h('div', { class: 'setting-group' }, h('div', { class: 'setting-item setting-row' },
+    h('label', { class: 'lab', for: 'palette-choice' }, '配色预设'), preset), custom));
+  preset.id = 'palette-choice';
+  const grid = h('div', { class: 'setting-group preferences' },
+    h('div', { class: 'setting-item' }, h('div', { class: 'lab' }, '网格列数'), h('div', { class: 'hint' }, '自动根据窗口宽度调整。切换为列表不会覆盖网格偏好。')));
+  const sizes = Array.from({ length: 7 }, (_, i) => [i, i ? i + ' 列' : '自动']);
+  for (const [key, label] of [['homeGridColumns', '首页'], ['collectGridColumns', '收藏'], ['downloadGridColumns', '离线'], ['historyGridColumns', '历史'], ['searchGridColumns', '搜索']]) {
+    grid.append(choiceButton(label, sizes, Number(setting[key]) || 0, {
+      className: 'pref-item', showLabel: true, onChange: value => updateSetting({ [key]: value }),
+    }));
   }
-  grid.append(h('div', { class: 'setting-item' }, toggleRow('隐私伪装模式', 'privacyMode', '隐藏页面标题中的 JM 标识，并在窗口失焦时遮罩。')));
   page.append(grid);
   root.append(page);
 }
@@ -2174,9 +2147,9 @@ function installAdvancedRuntimeListeners() {
   window.addEventListener('jmw-local-unlocked', () => {
     if (!unlockedTasksDeferred) runUnlockedTasks();
   });
-  window.addEventListener('jmw-auth-changed', () => {
+  window.addEventListener('jmw-auth-changed', event => {
     autoSignInStarted = false;
-    if (!unlockedTasksDeferred) runUnlockedTasks();
+    if (!event.detail?.expired && !unlockedTasksDeferred) runUnlockedTasks();
   });
   window.addEventListener('keydown', (event) => {
     if (!locked) return;

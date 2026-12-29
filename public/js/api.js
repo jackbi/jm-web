@@ -143,7 +143,7 @@ async function request(path, opts = {}) {
       invalidateNavigation('unauthorized', '', { abortFlights: false });
       if (typeof window !== 'undefined') {
         if (json && json.needAuth) window.dispatchEvent(new CustomEvent('jmw-access-required'));
-        else if (wasIdentified) window.dispatchEvent(new CustomEvent('jmw-auth-changed'));
+        else if (wasIdentified) window.dispatchEvent(new CustomEvent('jmw-auth-changed', { detail: { expired: true } }));
       }
     }
     throw err;
