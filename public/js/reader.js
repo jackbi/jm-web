@@ -625,7 +625,7 @@ export function mountReader(root, photoId, query, options = {}) {
     'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0',
   });
   const hint = h('div', { class: 'r-hint', role: 'status', 'aria-live': 'polite' });
-  const indicator = h('span', null, '…');
+  const indicator = h('span', { class: 'r-center', 'aria-hidden': 'true' }, '…');
   const drawerMask = h('div', { class: 'r-drawer-mask', onclick: () => toggleDrawer(false) });
   const drawerList = h('div', { class: 'list', onkeydown: (e) => {
     if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName !== 'BUTTON') return;
@@ -666,7 +666,7 @@ export function mountReader(root, photoId, query, options = {}) {
   const drawerCloseBtn = h('button', {
     class: 'icon-btn', type: 'button', title: '关闭章节目录', 'aria-label': '关闭章节目录',
     onclick: () => toggleDrawer(false),
-  }, icon('arrow-left', 20));
+  }, icon('x', 20));
   const drawer = h('aside', {
     id: drawerId, class: 'r-drawer', role: 'dialog', 'aria-modal': 'true',
     'aria-labelledby': drawerTitleId, 'aria-hidden': 'true',
@@ -679,32 +679,6 @@ export function mountReader(root, photoId, query, options = {}) {
   );
   drawer.inert = true;
 
-  const modeBtn = h('button', {
-    class: 'icon-btn', type: 'button', title: '切换阅读模式', 'aria-label': '切换阅读模式',
-    onclick: switchMode,
-  });
-  const fitBtn = h('button', {
-    class: 'icon-btn', type: 'button', title: '切换翻页适配', 'aria-label': '切换翻页适配',
-    onclick: switchFit,
-  });
-  const settingsBtn = h('button', {
-    class: 'icon-btn', type: 'button', title: '阅读设置', 'aria-label': '打开阅读设置',
-    onclick: () => toggleSettings(true),
-  }, icon('settings', 20));
-
-  function refreshModeBtns() {
-    modeBtn.replaceChildren(icon(state.mode === 'scroll' ? 'book-open' : 'book', 20));
-    const labels = { scroll: '连续滚动', page: '向右翻页', pageReverse: '向左翻页', tap: '纯点击翻页' };
-    modeBtn.title = `当前：${labels[state.mode] || labels.scroll}，点击切换模式`;
-    modeBtn.setAttribute('aria-label', modeBtn.title);
-    fitBtn.style.display = isPagedMode() ? '' : 'none';
-    fitBtn.replaceChildren(icon(setting.pageFit === 'contain' ? 'scan' : 'move-horizontal', 20));
-    fitBtn.title = setting.pageFit === 'contain' ? '切换到适应宽度' : '切换到完整显示';
-    fitBtn.setAttribute('aria-label', fitBtn.title);
-    container?.classList.toggle('rtl', isRtlMode());
-    container?.classList.toggle('tap-only', state.mode === 'tap');
-  }
-
   const fromFavorites = !offline && !!favoritesReturnTarget();
   const backBtn = h('button', {
     class: 'icon-btn' + (fromFavorites ? ' r-favorites-back' : ''), type: 'button',
@@ -714,22 +688,95 @@ export function mountReader(root, photoId, query, options = {}) {
   }, icon('arrow-left', 20), fromFavorites ? h('span', null, '返回收藏') : null);
   const titleEl = h('div', { class: 'title' }, '加载中…');
   const drawerBtn = h('button', {
-    class: 'icon-btn', type: 'button', disabled: true, title: '章节目录', 'aria-label': '打开章节目录',
+    class: 'r-tool', type: 'button', disabled: true, title: '章节目录', 'aria-label': '打开章节目录',
     'aria-controls': drawerId, 'aria-expanded': 'false', onclick: () => toggleDrawer(true),
-  }, icon('list', 20));
-  const readerTopbar = h('div', { id: toolbarId, class: 'r-topbar', 'aria-hidden': 'true' },
-    backBtn, titleEl, drawerBtn, modeBtn, fitBtn, settingsBtn,
-  );
-  readerTopbar.inert = true;
-
-  const centerBtn = h('button', {
-    class: 'r-center', type: 'button', title: '隐藏工具栏', 'aria-label': '隐藏阅读工具栏',
-    'aria-controls': toolbarId,
+  }, icon('list', 20), '目录');
+  const settingsBtn = h('button', {
+    class: 'r-tool', type: 'button', title: '阅读设置', 'aria-label': '打开阅读设置',
+    'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: () => toggleSettings(true),
+  }, icon('sliders', 20), '设置');
+  const prevChapter = h('button', {
+    class: 'r-tool', type: 'button', disabled: true, onclick: () => navigateChapter(-1),
+  }, icon('page-back', 20), '上一章');
+  const nextChapter = h('button', {
+    class: 'r-tool', type: 'button', disabled: true, onclick: () => navigateChapter(1),
+  }, icon('page-next', 20), '下一章');
+  const closeTools = h('button', {
+    class: 'icon-btn', type: 'button', title: '隐藏工具栏', 'aria-label': '隐藏阅读工具栏',
     onclick: () => setToolbar(false, true),
-  }, indicator);
+  }, icon('x', 21));
+  const readerTopbar = h('div', { id: toolbarId, class: 'r-topbar', 'aria-hidden': 'true' }, backBtn, titleEl, closeTools);
+  const seek = h('input', {
+    type: 'range', class: 'r-seek', min: '1', max: '1', step: '1', disabled: true,
+    'aria-label': '跳转页码',
+  });
+  const bottomId = toolbarId + '-bottom';
+  const readerBottom = h('div', {
+    id: bottomId, class: 'r-bottom', 'aria-hidden': 'true', role: 'group', 'aria-label': '阅读工具',
+  }, h('div', { class: 'r-bottom-inner' },
+    h('div', { class: 'r-scrub' }, seek, indicator),
+    h('div', { class: 'r-tools' }, prevChapter, drawerBtn, settingsBtn, nextChapter)));
+  readerTopbar.inert = readerBottom.inert = true;
+
+  // input 只展示预览。触摸拖动期间有些浏览器会提前发 change，统一到松手后
+  // 提交；键盘按原生 range 的 change 提交。同一页不重载，也不抹掉页内偏移。
+  let scrubPointer = null;
+  let previewing = false;
+  function renderSeek(ordinal) {
+    const total = state.images.length;
+    indicator.textContent = total ? `${ordinal} / ${total}` : '…';
+    seek.setAttribute('aria-valuetext', total ? `第 ${ordinal} 页，共 ${total} 页` : '加载中');
+    readerBottom.classList.toggle('previewing', previewing);
+  }
+  function syncSeek() {
+    if (previewing || scrubPointer != null) return;
+    seek.disabled = state.images.length <= 1;
+    seek.max = String(Math.max(1, state.images.length));
+    seek.value = String(state.cur + 1);
+    renderSeek(state.cur + 1);
+  }
+  function finishSeek(commit) {
+    const page = Math.max(0, Math.min(state.images.length - 1, Number(seek.value) - 1));
+    previewing = false;
+    scrubPointer = null;
+    if (commit && !readerBottom.inert && page !== state.cur) jumpToPage(page);
+    syncSeek();
+    scheduleToolbarHide();
+  }
+  seek.addEventListener('pointerdown', event => {
+    if (event.isPrimary === false || event.button !== 0 || seek.disabled) return;
+    scrubPointer = event.pointerId;
+    clearToolbarTimer();
+  });
+  seek.addEventListener('input', () => {
+    if (readerBottom.inert) return;
+    previewing = true;
+    clearToolbarTimer();
+    renderSeek(Number(seek.value));
+  });
+  seek.addEventListener('change', () => {
+    if (scrubPointer == null) finishSeek(true);
+  });
+  seek.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (previewing || scrubPointer != null) finishSeek(false);
+    else setToolbar(false, true);
+  });
+  const releaseSeek = event => {
+    if (event.pointerId === scrubPointer) finishSeek(event.type === 'pointerup');
+  };
+  window.addEventListener('pointerup', releaseSeek, { capture: true, signal });
+  window.addEventListener('pointercancel', releaseSeek, { capture: true, signal });
+  window.addEventListener('blur', () => {
+    if (previewing || scrubPointer != null) finishSeek(false);
+  }, { signal });
+  for (const bar of [readerTopbar, readerBottom]) {
+    bar.addEventListener('focusout', scheduleToolbarHide);
+  }
   const fabBtn = h('button', {
     class: 'r-fab', type: 'button', title: '显示工具栏', 'aria-label': '显示阅读工具栏',
-    'aria-controls': toolbarId, 'aria-expanded': 'false',
+    'aria-controls': toolbarId + ' ' + bottomId, 'aria-expanded': 'false',
     onclick: () => setToolbar(true, true),
   }, icon('menu', 19));
   const compareBtnLabel = h('span', { class: 'r-compare-label' }, '原图');
@@ -795,8 +842,6 @@ export function mountReader(root, photoId, query, options = {}) {
     onMode: setMode,
     onSetting: changeReaderSetting,
     onZoom: (value) => setZoom(value),
-    onPage: (idx) => jumpToPage(idx),
-    onChapter: (delta) => navigateChapter(delta),
     onFeedback: async (text, context, requestSignal) => {
       if (state.destroyed || offline || navigator.onLine === false) throw new Error('offline');
       await apiRequest('/feedback', {
@@ -817,14 +862,13 @@ export function mountReader(root, photoId, query, options = {}) {
     compareBtn,
     pages,
     prevBtn, nextBtn,
-    centerBtn,
+    readerBottom,
     fabBtn,
     hint,
     drawerMask, drawer,
     settingsUI.mask, settingsUI.panel,
     brightnessLayer,
   );
-  refreshModeBtns();
   applyReaderSettings();
   root.appendChild(container);
   if (typeof colorSchemeMedia?.addEventListener === 'function') {
@@ -931,8 +975,6 @@ export function mountReader(root, photoId, query, options = {}) {
       zoom: state.zoom,
       current: state.cur,
       total: state.images.length,
-      hasPreviousChapter: state.curChapterIdx > 0,
-      hasNextChapter: state.curChapterIdx >= 0 && state.curChapterIdx < state.chapters.length - 1,
     };
   }
 
@@ -1019,7 +1061,6 @@ export function mountReader(root, photoId, query, options = {}) {
     if (key === 'pageFit') {
       container.classList.toggle('fit-width', setting.pageFit === 'width');
       if (isPagedMode()) showPage(state.cur);
-      refreshModeBtns();
     }
     if (key === 'supportZoom' && value === false) resetZoom();
     if (key === 'readMemoryOptEnabled') trimRawCache();
@@ -1063,8 +1104,6 @@ export function mountReader(root, photoId, query, options = {}) {
     updateSetting({ readMode: mode });
     resetZoom(false);
     render();
-    refreshModeBtns();
-    applyReaderSettings();
     markReaderActivity();
   }
 
@@ -1108,7 +1147,7 @@ export function mountReader(root, photoId, query, options = {}) {
 
   function toggleSettings(on) {
     if (state.destroyed) return;
-    const shouldRestoreFocus = !on && document.activeElement && settingsUI.panel.contains(document.activeElement);
+    settingsBtn.setAttribute('aria-expanded', String(on));
     if (on) {
       if (tutorialEl) dismissTutorial();
       if (drawer.classList.contains('on')) toggleDrawer(false);
@@ -1120,7 +1159,7 @@ export function mountReader(root, photoId, query, options = {}) {
       settingsUI.close();
       setReaderSurfaceInert(false);
       scheduleToolbarHide();
-      if (shouldRestoreFocus) settingsBtn.focus({ preventScroll: true });
+      if (container.classList.contains('toolbar-on')) settingsBtn.focus({ preventScroll: true });
     }
   }
 
@@ -1131,11 +1170,15 @@ export function mountReader(root, photoId, query, options = {}) {
 
   function scheduleToolbarHide() {
     clearToolbarTimer();
-    if (setting.readerToolbarAutoHide === false || !container.classList.contains('toolbar-on')) return;
+    if (state.destroyed || previewing || scrubPointer != null || setting.readerToolbarAutoHide === false
+        || !container.classList.contains('toolbar-on')) return;
     if (drawer.classList.contains('on') || settingsUI.isOpen()) return;
     toolbarTimer = setTimeout(() => {
       toolbarTimer = null;
-      if (!state.destroyed && !drawer.classList.contains('on') && !settingsUI.isOpen()) setToolbar(false);
+      const active = document.activeElement;
+      if ((readerTopbar.contains(active) || readerBottom.contains(active)) && active.matches(':focus-visible')) return;
+      if (!state.destroyed && !drawer.classList.contains('on') && !settingsUI.isOpen()
+          && !previewing && scrubPointer == null) setToolbar(false);
     }, 4200);
   }
 
@@ -1202,8 +1245,11 @@ export function mountReader(root, photoId, query, options = {}) {
     if (state.destroyed) return;
     if (on && tutorialEl) dismissTutorial();
     container.classList.toggle('toolbar-on', on);
-    readerTopbar.inert = !on || drawer.classList.contains('on');
-    readerTopbar.setAttribute('aria-hidden', String(!on));
+    for (const bar of [readerTopbar, readerBottom]) {
+      bar.inert = !on || drawer.classList.contains('on') || settingsUI.isOpen();
+      bar.setAttribute('aria-hidden', String(!on));
+    }
+    if (!on && (previewing || scrubPointer != null)) finishSeek(false);
     fabBtn.setAttribute('aria-expanded', String(on));
     if (on) {
       pulseProgress();
@@ -1221,7 +1267,6 @@ export function mountReader(root, photoId, query, options = {}) {
 
   function toggleDrawer(on) {
     if (state.destroyed) return;
-    const shouldRestoreFocus = !on && document.activeElement && drawer.contains(document.activeElement);
     drawer.classList.toggle('on', on);
     drawerMask.classList.toggle('on', on);
     drawer.inert = !on;
@@ -1242,9 +1287,7 @@ export function mountReader(root, photoId, query, options = {}) {
     } else {
       setReaderSurfaceInert(false);
       scheduleToolbarHide();
-      if (shouldRestoreFocus) {
-        drawerBtn.focus({ preventScroll: true });
-      }
+      if (container.classList.contains('toolbar-on')) drawerBtn.focus({ preventScroll: true });
       drawerList.replaceChildren();
     }
   }
@@ -1253,7 +1296,8 @@ export function mountReader(root, photoId, query, options = {}) {
     pages.inert = on;
     const loading = container.querySelector('.r-loading');
     if (loading) loading.inert = on;
-    centerBtn.inert = on;
+    readerBottom.inert = on || !container.classList.contains('toolbar-on');
+    if (on && (previewing || scrubPointer != null)) finishSeek(false);
     fabBtn.inert = on;
     compareBtn.inert = on;
     prevBtn.inert = on;
@@ -1338,17 +1382,6 @@ export function mountReader(root, photoId, query, options = {}) {
     clearRawCache();
     state.dims.clear();
     container.remove();
-  }
-
-  function switchMode() {
-    if (state.destroyed) return;
-    const modes = ['scroll', 'page', 'pageReverse', 'tap'];
-    setMode(modes[(modes.indexOf(state.mode) + 1) % modes.length]);
-  }
-
-  function switchFit() {
-    if (state.destroyed) return;
-    changeReaderSetting('pageFit', setting.pageFit === 'contain' ? 'width' : 'contain');
   }
 
   /* ---------- 数据加载 ---------- */
@@ -1617,7 +1650,9 @@ export function mountReader(root, photoId, query, options = {}) {
 
   function chapterLabel(chapter, idx) {
     const name = String((chapter && chapter.name) || '').trim();
-    return name ? `${idx + 1}. ${name}` : `第${idx + 1}章`;
+    if (!name) return `第${idx + 1}章`;
+    const numbered = name.match(/^(?:第\s*)?(\d+)\s*(?:[话話章回集]|$)/);
+    return numbered && Number(numbered[1]) === idx + 1 ? name : `${idx + 1}. ${name}`;
   }
 
   function currentChapterName() {
@@ -2530,7 +2565,9 @@ export function mountReader(root, photoId, query, options = {}) {
 
   function updateIndicator() {
     scheduleNextChapter();
-    indicator.textContent = state.images.length ? `${state.cur + 1} / ${state.images.length}` : '…';
+    syncSeek();
+    prevChapter.disabled = state.curChapterIdx <= 0;
+    nextChapter.disabled = state.curChapterIdx < 0 || state.curChapterIdx >= state.chapters.length - 1;
     const leftDelta = isRtlMode() ? 1 : -1;
     const rightDelta = -leftDelta;
     const canMove = (delta) => {
@@ -3156,8 +3193,14 @@ export function mountReader(root, photoId, query, options = {}) {
 
   const keyHandler = (e) => {
     if (typeof document !== 'undefined' && document.documentElement?.dataset?.appLocked === '1') return;
-    if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return;
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) {
+      if (settingsUI.isOpen() && e.key === 'Escape') {
+        e.preventDefault();
+        toggleSettings(false);
+      }
+      return;
+    }
     // 空格用于激活焦点按钮；不能既触发翻页又吃掉控件的原生点击。
     if (e.key === ' ' && (e.shiftKey || e.target?.closest?.('button, a[href], summary, [role="button"]'))) return;
     if (tutorialEl) {
@@ -3246,8 +3289,13 @@ export function mountReader(root, photoId, query, options = {}) {
     try {
       writeReaderProgress();
       if (state.aid) {
+        const current = state.chapters[state.curChapterIdx];
+        // 目录可能还在路上，不能拿章节 ID / 旧书名充当序号。
+        const name = current && String(current.id) === state.photoId && current.sort !== -1
+          ? String(current.name || '').trim() : '';
         recordAlbumHistory({
           aid: state.aid,
+          ...(name && name !== state.albumName && name !== '当前章节' ? { chapterName: name.slice(0, 180) } : {}),
           // 详情超时或尚未完成时，保留本地已有名称和封面，不能以“当前章节”覆盖。
           ...(state.albumName ? { name: state.albumName } : {}),
           ...(state.cover ? { cover: state.cover } : {}),

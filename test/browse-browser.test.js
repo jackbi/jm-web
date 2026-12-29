@@ -196,7 +196,7 @@ async function checkBrowse({ state, origin, createTab }) {
   assert.equal(count('album'), albums + 1, '阅读器复用同一份已经获取的目录');
   assert.equal(await tab.locator('.r-drawer .list button').count(), 0, '关闭状态不构建整个目录');
   await tab.locator('.r-fab').click();
-  await tab.locator('.r-topbar [aria-label="打开章节目录"]').click();
+  await tab.locator('.r-bottom [aria-label="打开章节目录"]').click();
   await tab.locator('.r-drawer .list .cur').waitFor();
   await tab.keyboard.press('End');
   assert.equal(await tab.evaluate(() => document.activeElement === document.querySelector('.r-drawer .list button:last-child')), true);
@@ -226,14 +226,16 @@ async function checkBrowse({ state, origin, createTab }) {
   await open('album/100');
   await tab.locator('.chapter-list a.is-current').waitFor();
   assert.match(await tab.locator('.album-read').getAttribute('href'), /read\/7091/);
-  assert.match(await tab.locator('.album-secondary a').getAttribute('href'), /7001\?aid=100&page=0/);
+  assert.match(await tab.locator('.album-secondary a[href^="#/read/"]').getAttribute('href'), /7001\?aid=100&page=0/);
   await tab.locator('.album-directory').click();
   await tab.locator('.last-chapter').click();
   assert.equal(await tab.locator('.chapter-item.is-current').evaluate(el => document.activeElement === el), true);
   const refresh = tab.getByText('刷新章节', { exact: true });
   const heading = await tab.locator('.album-hero').elementHandle();
+  await tab.locator('.album-more').click();
   await refresh.click();
   await refresh.waitFor();
+  await tab.keyboard.press('Escape');
   assert.equal(state.requests.findLast(r => r.endpoint === 'album').refresh, '1');
   assert(await heading.evaluate(el => el.isConnected), '无变化时不要重建当前视图');
   await tab.getByText('选章下载', { exact: true }).click();
@@ -282,7 +284,7 @@ async function checkBrowse({ state, origin, createTab }) {
   await open('read/7004?aid=850');
   await tab.waitForFunction(() => document.querySelector('.r-page-media img')?.naturalWidth === 100);
   await tab.locator('.r-fab').click();
-  await tab.locator('.r-topbar [aria-label="打开章节目录"]').click();
+  await tab.locator('.r-bottom [aria-label="打开章节目录"]').click();
   await tab.locator('.retry-directory').waitFor();
   const chapters = count('chapter');
   delete state.fail.album;
@@ -509,7 +511,7 @@ async function checkInterruptedPrefetch({ origin, state, createTab }) {
     });
     await tab.goto(origin + '/#/read/7004?aid=850');
     await tab.waitForFunction(() => window.imageEvents.includes('start:2') && document.querySelector('.pages img')?.naturalWidth === 100);
-    await tab.keyboard.press('s');
+    await tab.locator('.r-fab').click();
     await tab.locator('input[aria-label="跳转页码"]').evaluate(el => {
       el.value = '30';
       el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -712,7 +714,7 @@ async function checkLayouts({ origin, createTab }) {
       }
       if (hash.startsWith('read/')) {
         await tab.locator('.r-fab').click();
-        await tab.locator('.r-topbar [aria-label="打开章节目录"]').click();
+        await tab.locator('.r-bottom [aria-label="打开章节目录"]').click();
         await tab.locator('.r-drawer .cur').waitFor();
         // 不依赖 click() 自动滚入视口：先验证 header、当前章和关闭后的退出按钮。
         assert(await tab.evaluate(() => {
@@ -732,7 +734,7 @@ async function checkLayouts({ origin, createTab }) {
       const defects = await tab.evaluate(() => {
         const bad = [];
         for (const node of document.querySelectorAll('html,body,#main,#topbar,#tabbar,.page,.action-bar,.album-read,'
-          + '.chapter-range,.chapter-download-tools,.grid,.setting-item,.week-toolbar,.search-form,.r-topbar,'
+          + '.chapter-range,.chapter-download-tools,.grid,.setting-item,.week-toolbar,.search-form,.r-topbar,.r-bottom,.r-tools,'
           + '.favorite-selection-actions,.favorite-selection-bar')) {
           if (node.clientWidth && node.scrollWidth > node.clientWidth + 1) bad.push(node.id || node.className || node.tagName);
         }

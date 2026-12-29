@@ -232,6 +232,7 @@ export function getLocalHistory() {
   return list.filter(it => it && typeof it === 'object' && !Array.isArray(it)).map(it => ({
     ...it, aid: it.aid || it.AID, photoId: it.photoId || it.chapterId,
     name: typeof it.name === 'string' ? it.name : '',
+    chapterName: typeof it.chapterName === 'string' ? it.chapterName.slice(0, 180) : '',
   }));
 }
 
@@ -248,6 +249,8 @@ export function recordAlbumHistory(entry) {
   const aid = String(entry.aid || '');
   const list = getLocalHistory();
   const old = list.find((it) => String(it.aid || '') === aid) || {};
+  // 只有同一话可复用迟到的章名；换话后宁可暂时只显示页码。
+  if (String(old.photoId) !== String(entry.photoId)) delete old.chapterName;
   const next = { ...old, ...entry, aid: entry.aid, ts: Date.now() };
   const rest = list.filter((it) => String(it.aid || '') !== aid);
   rest.unshift(next);

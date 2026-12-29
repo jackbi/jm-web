@@ -34,8 +34,6 @@ function rangeRow(label, input, value) {
  *   onMode: (value:string) => void,
  *   onSetting: (key:string, value:any) => void,
  *   onZoom: (value:number) => void,
- *   onPage: (value:number) => void,
- *   onChapter: (delta:number) => void,
  *   onFeedback: (text:string, context:object|null, signal:AbortSignal) => Promise<void>,
  * }} options
  */
@@ -155,22 +153,6 @@ export function createReaderSettings(options) {
     zoomValue.textContent = `${zoom.value}%`;
     options.onZoom(Number(zoom.value) / 100);
   });
-
-  const pageValue = h('output', { class: 'r-setting-value' }, '0 / 0');
-  const page = h('input', {
-    type: 'range', class: 'r-range', min: '1', max: '1', step: '1', 'aria-label': '跳转页码',
-  });
-  page.addEventListener('input', () => {
-    pageValue.textContent = `${page.value} / ${page.max}`;
-  });
-  page.addEventListener('change', () => options.onPage(Number(page.value) - 1));
-
-  const prevChapter = h('button', {
-    type: 'button', class: 'r-chapter-btn', onclick: () => options.onChapter(-1),
-  }, icon('arrow-left', 17), h('span', null, '上一章'));
-  const nextChapter = h('button', {
-    type: 'button', class: 'r-chapter-btn', onclick: () => options.onChapter(1),
-  }, h('span', null, '下一章'), icon('arrow-right', 17));
 
   const fitRow = h('label', { class: 'r-setting-row' },
     h('span', { class: 'r-setting-copy' }, h('span', { class: 'r-setting-label' }, '图片适配')),
@@ -340,11 +322,6 @@ export function createReaderSettings(options) {
           decodeConcurrency,
         ),
       ),
-      h('section', { class: 'r-setting-section r-progress-section' },
-        h('h4', null, '阅读进度'),
-        rangeRow('页码', page, pageValue),
-        h('div', { class: 'r-chapter-actions' }, prevChapter, nextChapter),
-      ),
     ),
   );
   panel.inert = true;
@@ -403,14 +380,6 @@ export function createReaderSettings(options) {
     zoomValue.textContent = `${zoom.value}%`;
     feedbackSection.hidden = s.offline === true;
     feedbackBtn.disabled = !s.sourceReady || s.offline === true;
-    const total = Math.max(0, Number(s.total) || 0);
-    const current = total ? clamp((Number(s.current) || 0) + 1, 1, total) : 1;
-    page.max = String(Math.max(1, total));
-    page.value = String(current);
-    page.disabled = total <= 1;
-    pageValue.textContent = total ? `${current} / ${total}` : '0 / 0';
-    prevChapter.disabled = !s.hasPreviousChapter;
-    nextChapter.disabled = !s.hasNextChapter;
   }
 
   function open() {
