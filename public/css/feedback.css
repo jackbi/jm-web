@@ -9,8 +9,8 @@
 .fb-reconcile { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .fb-compose, .fb-feed { scroll-margin-top: calc(var(--topbar-h) + var(--safe-top) + 12px); }
 @media (max-width: 899px) {
-  .fb-heading h1 { font-size: 18px; }
-  .fb-heading .fb-write { border: 0; padding: 8px; color: var(--action); background: transparent; }
+  .fb-heading h1 { font-size: 18px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fb-heading .fb-write { border: 0; padding: 0 8px; min-height: 44px; color: var(--action); background: transparent; }
   .fb-heading .fb-write.btn:hover:not(:disabled) { background: var(--primary-weak); color: var(--action); }
 }
 .fb-write { flex: none; }

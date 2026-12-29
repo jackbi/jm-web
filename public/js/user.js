@@ -1269,8 +1269,11 @@ export function favoritesView(root, params, ctx) {
     const rec = progress.get(String(id));
     if (rec && Number.isInteger(rec.page) && rec.page >= 0) {
       const meta = link.querySelector('.card-meta');
-      meta.textContent = '读至 ' + readingPosition(rec, { compact: true, showTotal: false }).text;
-      meta.title = meta.textContent;
+      const pos = readingPosition(rec);
+      meta.title = '读至 ' + pos.text;
+      link.setAttribute('aria-description', meta.title);
+      meta.replaceChildren(h('span', { class: 'favorite-at' }, pos.badge),
+        h('span', { class: 'favorite-at-full' }, meta.title));
     }
     const card = h('div', { class: 'comic-card-stack' }, link);
     card.dataset.favoriteCard = '1';

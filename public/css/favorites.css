@@ -34,6 +34,8 @@
   width: 44px; height: 44px; margin-right: -10px; display: grid; place-items: center; padding: 0;
   border: 0; border-radius: 10px; background: transparent; color: var(--text-2); cursor: pointer;
 }
+.grid .favorite-at-full, .book-rows .grid .favorite-at { display: none; }
+.book-rows .grid .favorite-at-full { display: block; white-space: normal; overflow-wrap: anywhere; }
 .favorite-library-meta { display: block; overflow-wrap: anywhere; padding: 10px 0; font-size: 13px; color: var(--text-2); }
 .favorite-filter-panel { padding: 14px; margin: 0 0 16px; border-radius: 14px; background: var(--card-2); }
 .favorite-filter-head, .favorite-filter-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }

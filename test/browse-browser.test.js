@@ -678,7 +678,7 @@ async function checkControls({ origin, createTab }) {
     for (const theme of ['light', 'dark']) {
       for (const palette of ['default', 'ocean', 'sunset', 'forest', 'lavender', '#ffffff', '#000000', '#00ff00', '#00ffff']) {
         updateSetting(palette[0] === '#' ? { theme, palette: 'custom', customColors: { primary: palette } } : { theme, palette });
-        for (const key of ['.album-read', '.chapter-item.is-current']) {
+        for (const key of ['.album-read', '.chapter-item.is-current', '.skip-link']) {
           const style = getComputedStyle(document.querySelector(key));
           const a = light(style.color);
           const b = light(style.backgroundColor, style.getPropertyValue('--bg'));
@@ -688,7 +688,7 @@ async function checkControls({ origin, createTab }) {
     }
     return minimum;
   });
-  assert(weakest >= 4.5, '阅读主操作与当前章对比度不足：' + weakest);
+  assert(weakest >= 4.5, '阅读主操作、当前章或跳转链接对比度不足：' + weakest);
   console.log('宽屏触摸与 18 组主题/调色板检查通过，抽检最低对比度', weakest.toFixed(2));
   await tab.context().close();
 }

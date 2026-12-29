@@ -1902,7 +1902,7 @@ function buildComposer(wrap, aid, reload, ctx) {
     if (isInactive(ctx)) return;
     if (!me.user) {
       wrap.append(h('div', { class: 'card', style: 'padding:14px;text-align:center;color:var(--text-2);font-size:13.5px' },
-        '登录后即可发表评论 ', h('a', { href: '#/user', style: 'color:var(--primary)' }, '去登录 ›')));
+        '登录后即可发表评论 ', h('a', { href: '#/user', style: 'color:var(--action)' }, '去登录 ›')));
       return;
     }
     const ta = h('textarea', { class: 'input', rows: 3, placeholder: '发表评论…（支持换行）' });

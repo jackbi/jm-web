@@ -287,7 +287,7 @@ function setRecoveryStatus(button, message, isError = false) {
     card.append(status);
   }
   status.textContent = message || '';
-  status.style.color = isError ? 'var(--danger)' : '';
+  status.style.color = isError ? 'var(--action-danger)' : '';
 }
 
 /**
@@ -638,7 +638,7 @@ export function securityView(root) {
     h('div', { class: 'setting-item setting-row' }, h('div', { class: 'lab' }, '解锁规则'), rule),
     requiredWrap,
 
-    h('button', { class: 'setting-item btn ghost', style: 'color:var(--danger);width:100%;text-align:left', onclick: async () => {
+    h('button', { class: 'setting-item btn ghost', style: 'color:var(--action-danger);width:100%;text-align:left', onclick: async () => {
       const ok = await confirmDialog({
         title: '清除所有锁定凭据',
         message: '将移除已保存的 PIN、图案与生物识别凭据，并关闭本地应用锁。是否继续？',
@@ -676,7 +676,7 @@ async function showLockGate({ forceRecovery = false } = {}) {
       h('div', { class: 'card local-lock-card' }, icon('lock', 36),
         h('h2', { id: 'local-lock-recovery-title' }, '应用锁凭据已损坏'),
         h('div', { class: 'hint' }, '无法读取当前浏览器保存的锁凭据。灾难恢复会退出账号并永久清除当前浏览器的全部 JM Web 数据。'),
-        h('button', { class: 'btn ghost block', type: 'button', style: 'color:var(--danger)', onclick: recoverLocalLock }, '清除本机全部数据、退出账号并重新开始')));
+        h('button', { class: 'btn ghost block', type: 'button', style: 'color:var(--action-danger)', onclick: recoverLocalLock }, '清除本机全部数据、退出账号并重新开始')));
     document.body.append(lockOverlay);
     isolateLockBackground(true);
     queueMicrotask(() => lockOverlay?.querySelector('button')?.focus());
@@ -700,7 +700,7 @@ async function showLockGate({ forceRecovery = false } = {}) {
   let unlocking = false;
   const setLockStatus = (message, isError = false) => {
     lockStatus.textContent = message || '';
-    lockStatus.style.color = isError ? 'var(--danger)' : '';
+    lockStatus.style.color = isError ? 'var(--action-danger)' : '';
   };
   const finishIfAllowed = () => {
     const allowed = setting.appLockUnlockRule === 'required'
@@ -766,10 +766,10 @@ async function showLockGate({ forceRecovery = false } = {}) {
       h('h2', { id: 'local-lock-title' }, 'JM Web 已锁定'),
       setting.appLockUnlockRule === 'required'
         ? h('div', { class: 'hint' }, `需要完成 ${required.length} 种已选验证方式。`) : h('div', { class: 'hint' }, '任选一种已配置方式即可解锁。'),
-      unavailable.length ? h('div', { class: 'hint', style: 'color:var(--danger)' }, '所需设备验证当前不可用；为避免降低锁定强度，不会自动切换为任一方式。') : null,
+      unavailable.length ? h('div', { class: 'hint', style: 'color:var(--action-danger)' }, '所需设备验证当前不可用；为避免降低锁定强度，不会自动切换为任一方式。') : null,
       methodControls,
       lockStatus,
-      h('button', { class: 'btn ghost block', type: 'button', style: 'color:var(--danger)', onclick: recoverLocalLock },
+      h('button', { class: 'btn ghost block', type: 'button', style: 'color:var(--action-danger)', onclick: recoverLocalLock },
         '无法解锁？清除本机全部数据并退出账号')));
   pinInput?.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && !event.repeat) unlock('pin');

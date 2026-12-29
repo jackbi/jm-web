@@ -517,7 +517,7 @@ function render(navigation = {}) {
   main.replaceChildren(
     h('div', { class: 'empty', style: 'padding-top:30vh' },
       h('div', { class: 'big' }, icon('search', 42)), '页面不存在',
-      h('p', null, h('a', { href: '#/', style: 'color:var(--primary)' }, '返回首页'))));
+      h('p', null, h('a', { href: '#/', style: 'color:var(--action)' }, '返回首页'))));
   mountShell();
   highlightNav(path, search);
   currentRouteKey = routeKey;

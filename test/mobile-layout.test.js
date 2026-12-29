@@ -131,8 +131,10 @@ for (const name of fs.readdirSync(path.join(root, 'public', 'js')).filter((item)
   const jsSource = fs.readFileSync(path.join(root, 'public', 'js', name), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '');
+  // About 页在用户手势内调用异步 BeforeInstallPromptEvent.prompt()，不是同步 window.prompt()。
+  const checked = name === 'app.js' ? jsSource.replace(/^  await event\.prompt\(\);\r?$/m, '') : jsSource;
   assert.ok(
-    !/\b(?:window\.)?(?:alert|confirm|prompt)\s*\(/.test(jsSource),
+    !/\b(?:window\.)?(?:alert|confirm|prompt)\s*\(/.test(checked),
     `${name} 不得调用原生阻塞弹窗 alert/confirm/prompt`,
   );
 }
