@@ -5,7 +5,7 @@ import {
   confirmDialog, promptDialog, subpageBackLink, openModal, libraryHeader, choiceButton, bookViewButton,
 } from './ui.js';
 import {
-  setting, updateSetting, getLocalHistory, clearLocalHistory, removeLocalHistory,
+  setting, updateSetting, getLocalHistory, readingPosition, clearLocalHistory, removeLocalHistory,
 } from './store.js';
 import { fmt, fmtTime } from './views.js';
 import { icon } from './icons.js';
@@ -1265,7 +1265,7 @@ export function favoritesView(root, params, ctx) {
     const rec = progress.get(String(id));
     if (rec && Number.isInteger(rec.page) && rec.page >= 0) {
       const meta = link.querySelector('.card-meta');
-      meta.textContent = (rec.chapterName ? rec.chapterName + ' · ' : '读至 ') + '第 ' + (rec.page + 1) + ' 页';
+      meta.textContent = '读至 ' + readingPosition(rec, { compact: true, showTotal: false }).text;
       meta.title = meta.textContent;
     }
     const card = h('div', { class: 'comic-card-stack' }, link);

@@ -4,9 +4,9 @@ import {
 } from './api.js';
 import {
   h, toast, comicCard, comicSkeletons, infiniteList, installPullToRefresh, errorBox, loadingBox,
-  installImageRetry, shouldAutoFocusEditable, confirmDialog, openModal, choiceButton, bookViewButton, subpageBackLink,
+  installImageRetry, shouldAutoFocusEditable, confirmDialog, openModal, choiceButton, bookViewButton,
 } from './ui.js';
-import { setting, getLocalHistory, getSearchHistory, addSearchHistory, clearSearchHistory } from './store.js';
+import { setting, getLocalHistory, readingPosition, getSearchHistory, addSearchHistory, clearSearchHistory } from './store.js';
 import { icon } from './icons.js';
 import { trackComic } from './analytics-client.js';
 import { replaceCurrentRouteHash, replaceRouteHash, favoritesReturnTarget, returnToFavorites } from './navigation.js';
@@ -40,12 +40,10 @@ function sectionHeading(title, more, eyebrow = '') {
     eyebrow ? h('span', { class: 'eyebrow' }, eyebrow) : null,
     h('h2', null, title),
   );
-  const action = typeof more === 'function'
-    ? h('button', {
-      class: 'more', type: 'button',
-      onclick: more,
-    }, '查看全部', icon('arrow-right', 15))
-    : null;
+  const action = more ? h(typeof more === 'function' ? 'button' : 'a', {
+    class: 'more', ...(typeof more === 'function' ? { type: 'button', onclick: more } : { href: more }),
+    'aria-label': '查看全部' + title,
+  }, '全部', icon('chevron-right', 15)) : null;
   return h('div', { class: 'section-title' }, copy, action);
 }
 
@@ -80,12 +78,17 @@ function homeShelves(cleanups, ctx) {
     pending.clear();
     for (const [strip, rail] of rails) {
       offsets[rail.id] = strip.scrollLeft;
+      if (rail.id === 'continue' && strip.firstElementChild) {
+        const x = strip.scrollLeft + strip.firstElementChild.offsetLeft;
+        const aligned = [...strip.children].reduce((a, b) => Math.abs(a.offsetLeft - x) < Math.abs(b.offsetLeft - x) ? a : b);
+        offsets.continueAid = aligned.dataset.aid;
+      }
       strip.removeEventListener('scroll', rail.sync);
     }
     if (rails.size) navigationState.save(key, offsets, { token });
     rails.clear();
   });
-  return (heading, strip, id, items) => {
+  return (heading, strip, id, items, featured = false) => {
     const move = (direction) => {
       mount(strip);
       strip.scrollBy({ left: direction * Math.max(1, strip.clientWidth * .86),
@@ -98,10 +101,23 @@ function homeShelves(cleanups, ctx) {
     const prev = arrow(-1, '向前滚动书架');
     const next = arrow(1, '向后滚动书架');
     const controls = h('div', { class: 'shelf-controls' }, prev, next);
+    // 换批只移动这一栏中已有的卡片，保留滚动位置和其他分类，不额外拉取推荐。
+    const shuffle = featured ? h('button', {
+      class: 'more shelf-shuffle', type: 'button', hidden: true,
+      onclick: () => {
+        const step = strip.children[1]?.offsetLeft - strip.firstElementChild.offsetLeft;
+        if (!(step > 0)) return;
+        const batch = Math.max(1, Math.round(strip.clientWidth / step));
+        strip.scrollTo({ left: next.disabled ? 0 : strip.scrollLeft + batch * step,
+          behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      },
+    }, icon('refresh-cw', 15), '换一批') : null;
+    if (shuffle) heading.insertBefore(shuffle, heading.querySelector('.more'));
     heading.append(controls);
     const sync = () => {
       const max = strip.scrollWidth - strip.clientWidth;
       controls.hidden = max <= 2;
+      if (shuffle) shuffle.hidden = controls.hidden;
       prev.disabled = strip.scrollLeft <= 2;
       next.disabled = strip.scrollLeft >= max - 2;
     };
@@ -109,7 +125,11 @@ function homeShelves(cleanups, ctx) {
       if (items) strip.replaceChildren(...items.map(comicCard));
       rails.set(strip, { id, sync });
       strip.addEventListener('scroll', sync, { passive: true });
-      if (offsets[id]) strip.scrollLeft = offsets[id];
+      if (id === 'continue' && offsets.continueAid) {
+        // 续读刚刚更新后顺序可能改变，优先找回同一本，不把新顺序下的同一像素当作原书。
+        const anchor = [...strip.children].find(card => card.dataset.aid === offsets.continueAid);
+        if (anchor && !strip.scrollLeft) strip.scrollLeft = anchor.offsetLeft - strip.firstElementChild.offsetLeft;
+      } else if (offsets[id]) strip.scrollLeft = offsets[id];
       if (resize) resize.observe(strip);
       else sync();
     };
@@ -146,46 +166,81 @@ export function homeView(root, ctx) {
   const content = h('div', { class: 'home-content' });
   page.append(content);
 
-  const buildContinueStrip = (records = getLocalHistory().slice(0, 6), offlineOnly = false) => {
-    const strip = h('div', { class: 'hscroll continue-strip' });
+  const recentRecords = () => {
+    if (setting.hideRecent) return [];
+    const seen = new Set();
+    return getLocalHistory().filter(item => {
+      const aid = String(item.aid || '');
+      if (seen.has(aid) || !/^\d+$/.test(aid) || !/^\d+$/.test(item.photoId || aid)) return false;
+      seen.add(aid);
+      return true;
+    }).slice(0, 6);
+  };
+
+  const buildContinueStrip = (records, offlineOnly = false) => {
+    const strip = h('div', { class: 'hscroll continue-strip', 'aria-label': '继续阅读' });
     for (const it of records) {
       const photoId = it.photoId || it.aid;
-      if (!/^\d+$/.test(String(photoId || '')) || !/^\d+$/.test(String(it.aid || ''))) continue;
-      const pageNo = Math.max(0, Number(it.page) || 0);
-      const total = Math.max(0, Number(it.total) || 0);
-      const progress = total ? Math.min(100, Math.round(((pageNo + 1) / total) * 100)) : 0;
-      const continueHref = offlineOnly || it.offline
-        ? `#/offline/${it.aid}/${photoId}`
-        : `#/read/${photoId}?aid=${it.aid}`;
-      const continueCover = h('img', {
-        loading: 'lazy', decoding: 'async', fetchpriority: 'low', alt: it.name || '漫画封面',
+      const local = offlineOnly || it.offline;
+      const { text, percent } = readingPosition(it, { compact: true });
+      const name = it.name || `漫画 ${it.aid}`;
+      const href = local ? `#/offline/${it.aid}/${photoId}` : `#/read/${photoId}?aid=${it.aid}`;
+      const first = !strip.childElementCount;
+      const cover = offlineOnly ? icon('book-open', 48) : h('img', {
+        loading: first ? 'eager' : 'lazy', decoding: 'async', fetchpriority: first ? 'high' : 'low', alt: '',
       });
-      const continueCoverHost = h('div', { class: 'cover' }, offlineOnly ? icon('book-open', 22) : continueCover,
-        h('span', { class: 'cover-action', 'aria-hidden': 'true' }, icon('play', 14)));
-      if (!offlineOnly) installImageRetry(continueCover, imgSrc(it), { lazy: true });
+      if (!offlineOnly) installImageRetry(cover, imgSrc(it), { lazy: !first });
+      const action = local ? '离线续读' : '继续阅读';
       strip.append(h('a', {
-        class: 'comic-card continue-card',
-        href: continueHref,
-        'aria-label': `继续阅读${it.name || '漫画'}`,
-      },
-        continueCoverHost,
+        class: 'comic-card continue-card', href, dataset: { aid: String(it.aid) }, 'aria-label': [action, name, text].filter(Boolean).join('，'),
+      }, h('div', { class: 'cover', 'aria-hidden': 'true' }, cover),
         h('div', { class: 'card-copy' },
-          h('div', { class: 'name' }, it.name || `漫画 ${it.aid}`),
-          h('div', { class: 'card-meta' }, total ? `第 ${pageNo + 1} / ${total} 页` : '继续阅读'),
-          total ? h('div', { class: 'continue-progress' }, h('i', { style: `width:${progress}%` })) : null,
-        ),
-      ));
+          h('div', { class: 'name' }, name),
+          text ? h('div', { class: 'card-meta' }, text) : null,
+          percent != null ? h('div', { class: 'continue-progress' }, h('i', { style: { width: percent + '%' } })) : null,
+          h('span', { class: 'cover-action' }, icon('play', 15), action))));
     }
+    return strip;
+  };
+
+  // 手机只展示一张，点计数也能换到下一本；宽屏保留独立的横向导航。
+  const appendRecent = (host, records, offlineOnly = false) => {
+    if (!records.length) return null;
+    const strip = buildContinueStrip(records, offlineOnly);
+    const heading = sectionHeading('继续阅读', offlineOnly ? null : '#/local-history');
+    const wrap = h('section', { class: 'continue-section' }, heading, strip);
+    if (records.length > 1) {
+      let index = 0;
+      const count = h('span', null, '1 / ' + records.length);
+      const counter = h('button', {
+        class: 'continue-next', type: 'button', 'aria-label': '切换下一本续读',
+        onclick: () => {
+          const target = strip.children[(index + 1) % records.length];
+          strip.scrollTo({ left: target.offsetLeft - strip.children[0].offsetLeft,
+            behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        },
+      }, count, icon('chevron-right', 14));
+      strip.addEventListener('scroll', () => {
+        const width = strip.children[1].offsetLeft - strip.children[0].offsetLeft;
+        if (width <= 0) return;
+        const next = Math.max(0, Math.min(records.length - 1, Math.round(strip.scrollLeft / width)));
+        if (index !== next) {
+          index = next;
+          count.textContent = (index + 1) + ' / ' + records.length;
+        }
+      }, { passive: true });
+      wrap.append(counter);
+    }
+    host.append(wrap);
     return strip;
   };
 
   const showLoading = () => {
     if (content.children.length) return;
-    if (globalThis.navigator?.onLine !== false && getLocalHistory().length) {
-      content.append(sectionHeading('继续阅读', () => { location.hash = '#/local-history'; }), buildContinueStrip());
-    }
+    const resume = globalThis.navigator?.onLine !== false && appendRecent(content, recentRecords());
     content.append(h('div', { class: 'home-loading-grid', role: 'status', 'aria-label': '正在加载首页内容' },
-      h('div', { class: 'swiper skeleton-block' }), h('div', { class: 'hscroll' }, comicSkeletons(6))));
+      !resume ? h('div', { class: 'swiper skeleton-block' }) : null,
+      h('div', { class: 'hscroll' }, comicSkeletons(6))));
   };
 
   async function loadHome() {
@@ -201,7 +256,8 @@ export function homeView(root, ctx) {
         ...(setting.blockedTagList || []),
         ...(setting.homeExcludedTags || []),
       ]);
-      const blocks = (res.data || [])
+      const blocks = (Array.isArray(res?.data) ? res.data : [])
+        .filter(b => b && Array.isArray(b.content) && (!setting.hideRecent || b.type !== 'record'))
         .map((b) => ({ ...b, content: filterComics(b.content || [], homeBlockedTags) }))
         .filter((b) => b.content.length);
       clearEffects();
@@ -210,23 +266,22 @@ export function homeView(root, ctx) {
       const continued = content.querySelector('.home-loading-grid') && content.querySelector('.continue-strip');
       if (continued) content.querySelector('.home-loading-grid').remove();
       else content.replaceChildren();
-      if (continued || getLocalHistory().length) {
-        const heading = continued ? continued.previousElementSibling
-          : sectionHeading('继续阅读', () => { location.hash = '#/local-history'; });
-        const strip = continued || buildContinueStrip();
-        if (!continued) content.append(heading, strip);
-        addShelf(heading, strip, 'continue');
-      }
+      const strip = continued || appendRecent(content, recentRecords());
+      if (strip) addShelf(strip.previousElementSibling, strip, 'continue');
 
-      const firstBlock = blocks[0];
-      const firstIsSwiper = !!(firstBlock && firstBlock.content.length > 2 && firstBlock.type !== 'record');
-      // 首屏优先展示内容。
-      if (firstIsSwiper) {
-        content.append(
-          sectionHeading(displayBlockTitle(firstBlock.title, '连载更新'), () => gotoBlockFilter(firstBlock)),
-          buildSwiper(firstBlock.content, cleanups, firstBlock.title),
-        );
-      }
+      const featured = blocks[0];
+      const firstIsSwiper = !strip && featured?.content.length > 2 && featured.type !== 'record';
+      const appendBlock = (block, bi) => {
+        const heading = sectionHeading(displayBlockTitle(block.title), blockHref(block));
+        if (bi === 0 && firstIsSwiper) {
+          content.append(heading, buildSwiper(block.content, cleanups, block.title));
+          return;
+        }
+        const row = h('div', { class: 'hscroll' });
+        content.append(heading, row);
+        addShelf(heading, row, bi + ':' + (block.id || block.title), block.content, bi === 0);
+      };
+      if (featured) appendBlock(featured, 0);
 
       if (setting.preferenceRecommendEnabled) {
         const preferenceHost = h('section', { class: 'preference-recommend', 'aria-live': 'polite' },
@@ -271,14 +326,7 @@ export function homeView(root, ctx) {
         });
       }
 
-      blocks.forEach((block, bi) => {
-        const isSwiper = bi === 0 && block.content.length > 2 && block.type !== 'record';
-        if (isSwiper) return;
-        const heading = sectionHeading(displayBlockTitle(block.title), () => gotoBlockFilter(block));
-        const strip = h('div', { class: 'hscroll' });
-        content.append(heading, strip);
-        addShelf(heading, strip, bi + ':' + (block.id || block.title), block.content);
-      });
+      blocks.forEach((block, bi) => { if (bi !== 0) appendBlock(block, bi); });
       if (!blocks.length && !setting.preferenceRecommendEnabled) {
         content.append(h('div', { class: 'empty' }, '暂无推荐内容', h('p', null,
           h('a', { class: 'btn', href: '#/category' }, icon('layout-grid', 16), '浏览分类'))));
@@ -297,7 +345,7 @@ export function homeView(root, ctx) {
         icon('download', 16), '打开离线资料库'));
       content.prepend(local);
       // 历史可能指向已删除的下载；只查近期章节元数据，不拉取图片正文。
-      const recent = getLocalHistory().slice(0, 6);
+      const recent = recentRecords();
       const available = await Promise.all(recent.map(async (it) => {
         if (!/^\d+$/.test(it?.aid) || !/^\d+$/.test(it.photoId || it.aid)) return null;
         const chapter = await getOfflineChapter(it.aid, it.photoId || it.aid).catch(() => null);
@@ -306,7 +354,7 @@ export function homeView(root, ctx) {
       if (destroyed || isInactive(ctx) || controller.signal.aborted || seq !== loadSeq
           || document.documentElement.dataset.appLocked === '1' || document.getElementById('app')?.inert) return;
       const ready = available.filter(Boolean);
-      if (ready.length) local.append(sectionHeading('继续阅读', null, '可离线'), buildContinueStrip(ready, true));
+      if (ready.length) appendRecent(local, ready, true);
     }
   }
 
@@ -318,29 +366,21 @@ export function homeView(root, ctx) {
   return dispose;
 }
 
-function gotoBlockFilter(block) {
+function blockHref(block) {
   const type = String(block.type || '');
   if (type === 'promote') {
     const id = String(block.id || block.filter_val || '');
     if (id) {
       promoteFallback.set(id, { title: block.title || '首页推荐', content: block.content || [] });
-      location.hash = `#/promote/list?id=${encodeURIComponent(id)}&title=${encodeURIComponent(block.title || '首页推荐')}`;
-      return;
+      if (promoteFallback.size > 48) promoteFallback.delete(promoteFallback.keys().next().value);
+      return `#/promote/list?id=${encodeURIComponent(id)}&title=${encodeURIComponent(block.title || '首页推荐')}`;
     }
   }
-  if (type === 'category_id') {
-    const category = block.slug || block.filter_val || '';
-    if (category) {
-      location.hash = `#/category/list?c=${encodeURIComponent(category)}&o=mr&title=${encodeURIComponent(block.title || '分类更新')}`;
-      return;
-    }
+  const category = type === 'category_id' ? block.slug || block.filter_val : type === 'filter' ? block.filter_val : '';
+  if (category) {
+    return `#/category/list?c=${encodeURIComponent(category)}&o=mr&title=${encodeURIComponent(block.title || '分类更新')}`;
   }
-  if (type === 'filter' && block.filter_val) {
-    location.hash = `#/category/list?c=${encodeURIComponent(block.filter_val)}&o=mr&title=${encodeURIComponent(block.title || '分类更新')}`;
-    return;
-  }
-  // not_in_category_id 及无专用列表接口的区块退化为站内搜索，不再把数字误当作漫画 ID。
-  location.hash = `#/search?q=${encodeURIComponent(block.slug || block.title || '')}&o=mr`;
+  return `#/search?q=${encodeURIComponent(block.slug || block.title || '')}&o=mr`;
 }
 
 export function buildSwiper(items, cleanups = [], contextTitle = '') {
@@ -843,138 +883,174 @@ function searchExclusions(active, onChange) {
 
 /* ============================== 分类 ============================== */
 
+function categoryHref(slug, order = '', title = '分类作品') {
+  return `#/category/list?c=${encodeURIComponent(slug || '')}&o=${encodeURIComponent(order)}&title=${encodeURIComponent(title)}`;
+}
+
+function revealChoice(row, item) {
+  if (!item || !row.isConnected) return;
+  const left = item.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft;
+  if (left < row.scrollLeft || left + item.offsetWidth > row.scrollLeft + row.clientWidth) {
+    row.scrollLeft = left - (row.clientWidth - item.offsetWidth) / 2;
+  }
+}
+
 export function categoryView(root, ctx) {
   const page = h('div', { class: 'page category-page' });
   const content = h('div');
-  page.append(content);
+  page.append(h('h1', { class: 'browse-title' }, '分类'), content);
   root.append(page);
   let destroyed = false;
-  let loadSeq = 0;
-  let loadController = null;
-
-  const showSkeleton = () => {
-    const tiles = Array.from({ length: 8 }, () => h('div', {
-      class: 'category-tile', 'aria-hidden': 'true', style: 'min-height:54px',
-    },
-    h('span', { class: 'skeleton-block', style: 'width:34px;height:34px;border-radius:11px;flex:none' }),
-    h('span', { class: 'skeleton-line wide', style: 'width:58%;margin:0' })));
-    content.replaceChildren(
-      h('div', { class: 'list-head', 'aria-label': '正在加载分类' },
-        h('div', { class: 'skeleton-line wide', style: 'width:120px;height:18px' })),
-      h('div', { class: 'category-grid' }, tiles),
-    );
+  let loadController;
+  let preview;
+  let observer;
+  const key = 'category-selection:' + ctx?.entryId;
+  const token = navigationState.token();
+  const saved = ctx?.restoreScroll && navigationState.get(key, 300_000)?.value;
+  const opened = new Set(saved?.opened || []);
+  let order = CATEGORY_ORDERS.some(([value]) => value === saved?.order) ? saved.order : '';
+  const disclosure = (name, label, children) => h('details', {
+    class: 'disclosure', open: opened.has(name),
+    ontoggle: e => { if (e.currentTarget.open) opened.add(name); else opened.delete(name); },
+  }, h('summary', null, label, icon('chevron-down', 18)), children);
+  const link = (cat, child) => {
+    const slug = [cat.slug, child?.slug].filter(Boolean).join('_');
+    const title = [cat.name, child?.name || child?.slug].filter(Boolean).join(' · ') || '分类作品';
+    return cat.type === 'slug' || String(cat.id) === '0'
+      ? categoryHref(slug, '', title) : searchHref(title, 'mr', []);
   };
 
+  // 排行只是当前筛选的前一屏；其他维度不会预取，失败也不影响分类入口。
+  function ranking() {
+    const more = h('a', { class: 'more' }, '全部', icon('chevron-right', 15));
+    const tabs = h('div', { class: 'chips rank-choices', 'aria-label': '分类排行维度' });
+    const list = h('div', { class: 'rank-preview' });
+    const group = h('section', { class: 'category-ranking' },
+      h('div', { class: 'section-title' }, h('h2', null, '分类排行'), more), tabs, list);
+    const sync = () => {
+      more.href = categoryHref('', order, '分类排行');
+      for (const button of tabs.children) {
+        const active = button.dataset.order === order;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+        if (active) revealChoice(tabs, button);
+      }
+    };
+    async function show() {
+      observer?.disconnect();
+      preview?.abort();
+      const controller = new AbortController();
+      preview = controller;
+      sync();
+      list.replaceChildren(h('div', { class: 'grid', 'aria-label': '正在加载排行' }, comicSkeletons(6)));
+      try {
+        const result = await api.categoryFilter('', order, 1, controller.signal);
+        if (destroyed || isInactive(ctx) || controller.signal.aborted || preview !== controller) return;
+        const raw = Array.isArray(result?.data?.content) ? result.data.content : [];
+        const items = filterComics(raw, setting.blockedTagList || []).slice(0, 6);
+        list.replaceChildren(items.length ? h('div', { class: 'grid' }, items.map(comicCard))
+          : h('div', { class: 'empty' }, raw.length ? '本页作品已被屏蔽' : '这个维度暂时没有作品',
+            h('a', { class: 'btn', href: more.getAttribute('href') }, '查看完整列表')));
+      } catch (error) {
+        if (destroyed || isInactive(ctx) || controller.signal.aborted || isAbort(error)) return;
+        list.replaceChildren(errorBox(error.message, show));
+      }
+    }
+    tabs.append(...CATEGORY_ORDERS.map(([value, label]) => h('button', {
+      class: 'chip', type: 'button', dataset: { order: value }, onclick: () => {
+        if (order === value) return;
+        order = value;
+        show();
+      },
+    }, label.replace('排行', '榜'))));
+    content.append(group);
+    sync();
+    if (typeof IntersectionObserver === 'function') {
+      const watch = new IntersectionObserver(entries => {
+        if (watch !== observer || destroyed || !group.isConnected || !entries.some(e => e.isIntersecting)) return;
+        show();
+      }, { rootMargin: '100px 0px' });
+      observer = watch;
+      watch.observe(group);
+    } else show();
+  }
+
   const load = async () => {
-    const seq = ++loadSeq;
     loadController?.abort();
     const controller = new AbortController();
     loadController = controller;
-    showSkeleton();
+    const refreshing = !!content.querySelector('.category-ranking');
+    if (!refreshing) content.replaceChildren(h('div', { class: 'category-grid', 'aria-label': '正在加载分类' },
+      Array.from({ length: 6 }, () => h('div', { class: 'category-tile skeleton-block', 'aria-hidden': 'true' }))));
     try {
       const res = await api.categories(controller.signal);
-      if (destroyed || isInactive(ctx) || controller.signal.aborted || seq !== loadSeq) return;
+      if (destroyed || isInactive(ctx) || controller.signal.aborted) return;
       const data = res.data || {};
+      const cats = (Array.isArray(data.categories) ? data.categories : []).filter(c => c && c.name);
+      preview?.abort();
+      observer?.disconnect();
       content.replaceChildren();
-
-      content.append(h('div', { class: 'list-head' }, h('h2', null, '分类浏览')));
-      content.append(sectionHeading('排行榜', null, '按热度浏览'));
-      content.append(h('div', { class: 'rank-choices' },
-        CATEGORY_ORDERS.map(([order, label]) => h('a', {
-          class: 'chip', href: `#/category/list?c=&o=${encodeURIComponent(order)}&title=${encodeURIComponent(label)}`,
-        }, label))));
-
-      const cats = data.categories || [];
       if (cats.length) {
-        content.append(sectionHeading('主分类', null, '按类型浏览'));
-        const categoryGrid = h('div', { class: 'category-grid' });
-        const categoryIcons = ['layout-grid', 'book-open', 'star', 'calendar-days', 'smartphone', 'search'];
-        cats.forEach((c, index) => {
-          const href = c.type === 'slug' || String(c.id) === '0'
-            ? `#/category/list?c=${encodeURIComponent(c.slug)}&o=`
-            : `#/search?q=${encodeURIComponent(c.name)}&o=mr`;
-          categoryGrid.append(h('a', { class: 'category-tile', href },
-            h('span', { class: 'category-icon' }, icon(categoryIcons[index % categoryIcons.length], 19)),
-            h('span', { class: 'category-name' }, c.name),
-            c.total_albums ? h('span', { style: 'font-size:11px;color:var(--text-2)' }, c.total_albums) : null,
-            h('span', { class: 'category-arrow', 'aria-hidden': 'true' }, icon('arrow-up-right', 14)),
-          ));
-        });
-        content.append(categoryGrid);
-
-        // 上游把子分类挂在主分类对象下，组合 slug 以“主_子”请求筛选接口。
-        cats.forEach((category) => {
-          const children = category.sub_categories || category.subCategories || [];
-          if (!children.length || !(category.type === 'slug' || String(category.id) === '0')) return;
-          const row = h('div', { class: 'chips', style: 'flex-wrap:wrap;margin-bottom:10px' });
-          row.append(h('a', {
-            class: 'chip',
-            href: `#/category/list?c=${encodeURIComponent(category.slug || '')}&o=&title=${encodeURIComponent(category.name || '分类')}`,
-          }, '全部'));
-          children.forEach((child) => {
-            const childSlug = String(child.slug || '').trim();
-            const combined = [category.slug, childSlug].filter(Boolean).join('_');
-            row.append(h('a', {
-              class: 'chip',
-              href: `#/category/list?c=${encodeURIComponent(combined)}&o=&title=${encodeURIComponent(`${category.name || ''} · ${child.name || childSlug}`)}`,
-            }, child.name || childSlug));
-          });
-          content.append(sectionHeading(category.name || '子分类', null, '细分类型'), row);
-        });
+        const symbols = ['layout-grid', 'book-open', 'star', 'calendar-days', 'smartphone', 'search'];
+        content.append(h('div', { class: 'category-grid' }, cats.map((cat, i) => h('a', {
+          class: 'category-tile', href: link(cat),
+        }, h('span', { class: 'category-icon' }, icon(symbols[i % symbols.length], 22)),
+        h('span', { class: 'category-name' }, String(cat.name),
+          cat.total_albums ? h('small', null, fmt(cat.total_albums) + ' 部') : null),
+        icon('chevron-right', 16)))));
+        const sections = [];
+        for (const cat of cats) {
+          const children = cat.sub_categories || cat.subCategories;
+          if (!Array.isArray(children) || !children.length || !(cat.type === 'slug' || String(cat.id) === '0')) continue;
+          sections.push(h('section', null, h('h3', null, String(cat.name)),
+            h('div', { class: 'chips tag-cloud' }, h('a', { class: 'chip', href: link(cat) }, '全部'),
+              children.filter(c => c?.slug).map(child => h('a', {
+                class: 'chip', href: link(cat, child),
+              }, String(child.name || child.slug))))));
+        }
+        if (sections.length) content.append(disclosure('children', '细分分类', sections));
       }
-
-      const tagList = (data.blocks || []).flatMap((b) => b.content || []);
-      if (tagList.length) {
-        content.append(sectionHeading('热门标签', null, '快速筛选'));
-        const chips = h('div', { class: 'chips tag-cloud', style: 'flex-wrap:wrap' });
-        tagList.forEach((t) => chips.append(h('a', { class: 'chip', href: `#/search?q=${encodeURIComponent(t)}&o=mr` }, t)));
-        content.append(chips);
-      }
-    } catch (e) {
-      if (destroyed || isInactive(ctx) || controller.signal.aborted || isAbort(e) || seq !== loadSeq) return;
-      content.replaceChildren(errorBox(e.message, load));
-    } finally {
-      if (loadController === controller) loadController = null;
+      const tags = normalizeTags((Array.isArray(data.blocks) ? data.blocks : []).flatMap(b =>
+        Array.isArray(b?.content) ? b.content.map(t => typeof t === 'string' ? t : t?.name).filter(Boolean) : []));
+      if (tags.length) content.append(disclosure('tags', '热门标签',
+        h('div', { class: 'chips tag-cloud' }, tags.map(t => h('a', { class: 'chip', href: searchHref(t, 'mr', []) }, t)))));
+      ranking();
+    } catch (error) {
+      if (destroyed || isInactive(ctx) || controller.signal.aborted || isAbort(error)) return;
+      if (refreshing && error.status !== 401 && error.status !== 403) toast('刷新失败，保留原分类');
+      else content.replaceChildren(errorBox(error.message, load));
     }
   };
-
   const removePullRefresh = installPullToRefresh(page, load);
   load();
   return () => {
-    if (destroyed) return;
     destroyed = true;
-    loadSeq++;
+    navigationState.save(key, { order, opened: [...opened] }, { token });
     loadController?.abort();
-    loadController = null;
+    preview?.abort();
+    observer?.disconnect();
     removePullRefresh();
   };
 }
 
 export function categoryListView(root, params, ctx) {
   const c = params.get('c') || '';
-  const o = params.has('o') ? (params.get('o') || '') : '';
-  const title = params.get('title') || '';
-  const page = h('div', { class: 'page search-page' });
-
-  page.append(h('div', { class: 'list-head' },
-    subpageBackLink('#/category', '分类'),
-    h('h2', null, title || '分类浏览'),
-  ));
-  const chips = h('div', { class: 'chips' },
-    CATEGORY_ORDERS.map(([val, label]) =>
-      h('a', { class: 'chip' + (val === o ? ' active' : ''), href: `#/category/list?c=${encodeURIComponent(c)}&o=${val}${title ? `&title=${encodeURIComponent(title)}` : ''}` }, label)));
-  page.append(chips);
+  const requested = params.get('o') || '';
+  const o = CATEGORY_ORDERS.some(([value]) => value === requested) ? requested : '';
+  const title = params.get('title') || '分类作品';
+  const page = h('div', { class: 'page search-page browse-collection' });
+  const count = h('span', { class: 'browse-count', role: 'status' });
+  page.append(h('h1', { class: 'browse-title' }, title),
+    h('div', { class: 'tool-line' },
+      choiceButton('分类排序', CATEGORY_ORDERS, o, { href: value => categoryHref(c, value, title) }),
+      count, bookViewButton(page, 'category')));
   root.append(page);
-
   const list = browseList(ctx, ['category', c, o], async (p, signal) => {
     const res = await api.categoryFilter(c, o, p, signal);
-    const data = res.data || {};
-    const source = data.content || [];
-    return {
-      items: filterComics(source, setting.blockedTagList || []),
-      hasMore: source.length >= 20,
-    };
-  });
+    const source = Array.isArray(res.data?.content) ? res.data.content : [];
+    const items = filterComics(source, setting.blockedTagList || []);
+    return { items, hasMore: source.length >= 20, excluded: source.length > 0 && !items.length };
+  }, { count });
   page.append(list.root);
   return list.destroy;
 }
@@ -985,10 +1061,10 @@ export function promoteListView(root, params, ctx) {
   const id = params.get('id') || '';
   const fallback = promoteFallback.get(id);
   const title = params.get('title') || (fallback && fallback.title) || '首页推荐';
-  const page = h('div', { class: 'page' }, h('div', { class: 'list-head' },
-    subpageBackLink('#/', '首页'),
-    h('h2', null, title),
-  ));
+  const page = h('div', { class: 'page search-page browse-collection' });
+  const count = h('span', { class: 'browse-count', role: 'status' });
+  page.append(h('h1', { class: 'browse-title' }, title),
+    h('div', { class: 'tool-line' }, h('span', { class: 'browse-source' }, '专题作品'), count, bookViewButton(page, 'promote')));
   root.append(page);
 
   if (!id) {
@@ -1007,6 +1083,7 @@ export function promoteListView(root, params, ctx) {
       return {
         items: visible,
         hasMore: total ? p * 20 < total : content.length >= 20,
+        excluded: content.length > 0 && !visible.length,
       };
     } catch (e) {
       // 旧版后端尚无 promote_list 时，至少展示首页已取得的这一组内容。
@@ -1015,28 +1092,19 @@ export function promoteListView(root, params, ctx) {
         fallbackUsed = true;
         toast('完整列表暂不可用，已显示首页缓存内容');
         const visibleFallback = filterComics(fallback.content, setting.blockedTagList || []);
-        return { items: visibleFallback, hasMore: false, cacheable: false };
+        return { items: visibleFallback, hasMore: false, excluded: !visibleFallback.length, cacheable: false };
       }
       throw e;
     }
-  });
+  }, { count });
   page.append(list.root);
   return list.destroy;
 }
 
 /* ============================== 每周必看 ============================== */
 
-function chipButton(label, active, onclick) {
-  return h('button', {
-    class: 'chip' + (active ? ' active' : ''),
-    type: 'button',
-    'aria-pressed': active ? 'true' : 'false',
-    onclick,
-  }, label);
-}
-
 export function weekView(root, params, ctx) {
-  const page = h('div', { class: 'page' });
+  const page = h('div', { class: 'page week-page search-page' });
   const content = h('div', null, loadingBox());
   page.append(content);
   root.append(page);
@@ -1059,67 +1127,72 @@ export function weekView(root, params, ctx) {
       const res = await api.week(ctx && ctx.signal);
       if (destroyed || isInactive(ctx)) return;
       const data = res.data || {};
-      const categories = data.categories || [];
-      const types = data.type || [];
-      let curCat = String(params.get('id') || categories[0]?.id || '');
-      let curType = String(params.get('type') || types[0]?.id || '');
-      if (!categories.some((c) => String(c.id) === curCat)) curCat = String(categories[0]?.id || '');
-      if (!types.some((t) => String(t.id) === curType)) curType = String(types[0]?.id || '');
-
-      const periodSelect = h('select', { class: 'input', 'aria-label': '选择周榜期数' },
-        categories.map((c, i) => h('option', {
-          value: String(c.id), selected: String(c.id) === curCat,
-        }, weekLabel(c, i))));
-      const typeChips = h('div', { class: 'chips week-types' });
-      const listWrap = h('div');
-      const pagerWrap = h('div');
-
-      content.replaceChildren(
-        h('div', { class: 'list-head' }, h('h2', null, '每周必看')),
-        h('div', { class: 'setting-row week-toolbar' },
-          h('label', { for: 'week-period', style: 'font-size:13px;color:var(--text-2);flex:none' }, '期数'),
-          periodSelect),
-        typeChips,
-        listWrap,
-        pagerWrap,
-      );
-      periodSelect.id = 'week-period';
-
-      function renderTypes() {
-        typeChips.replaceChildren(...types.map((t) =>
-          chipButton(t.title || t.name || String(t.id), String(t.id) === curType, () => {
+      const categories = (Array.isArray(data.categories) ? data.categories : []).filter(c => c?.id != null);
+      const types = (Array.isArray(data.type) ? data.type : []).filter(t => t?.id != null);
+      const choice = (values, requested) => String(values.find(item => String(item.id) === requested)?.id ?? values[0]?.id ?? '');
+      let curCat = choice(categories, params.get('id'));
+      let curType = choice(types, params.get('type'));
+      const periodSelect = h('select', {
+        class: 'input', id: 'week-period', 'aria-label': '选择周榜期数', hidden: categories.length === 0,
+      }, categories.map((c, i) => h('option', {
+        value: String(c.id), selected: String(c.id) === curCat,
+      }, weekLabel(c, i))));
+      const typeChips = h('div', { class: 'chips week-types', 'aria-label': '每周类型' },
+        types.map(t => h('button', {
+          class: 'chip', type: 'button', dataset: { value: String(t.id) },
+          onclick: () => {
             if (curType === String(t.id)) return;
             curType = String(t.id);
             renderTypes();
             load(1);
-          })));
+          },
+        }, String(t.title || t.name || t.id))));
+      const listWrap = h('div');
+      const pagerWrap = h('div');
+      content.replaceChildren(
+        h('h1', { class: 'browse-title' }, '每周必看'),
+        h('div', { class: 'week-toolbar' }, typeChips, periodSelect, bookViewButton(page, 'week')),
+        listWrap, pagerWrap,
+      );
+      function renderTypes() {
+        for (const button of typeChips.children) {
+          const active = button.dataset.value === curType;
+          button.classList.toggle('active', active);
+          button.setAttribute('aria-pressed', String(active));
+          if (active) revealChoice(typeChips, button);
+        }
       }
-
       periodSelect.addEventListener('change', () => {
         curCat = periodSelect.value;
         load(1);
       });
 
-      async function load(p = 1) {
+      async function load(p = 1, refresh = false) {
         if (destroyed || isInactive(ctx)) return;
-        reloadCurrent = () => load(p);
+        const retain = refresh && listWrap.querySelector('.grid a');
+        reloadCurrent = () => load(p, true);
         const seq = ++loadSeq;
         if (loadController) loadController.abort();
         const controller = new AbortController();
         loadController = controller;
-        listWrap.replaceChildren(h('div', { class: 'grid', 'aria-label': '正在加载每周必看' }, comicSkeletons()));
-        pagerWrap.replaceChildren();
+        if (!retain) {
+          listWrap.replaceChildren(h('div', { class: 'grid', 'aria-label': '正在加载每周必看' }, comicSkeletons()));
+          pagerWrap.replaceChildren();
+        }
         replaceCurrentRouteHash(`#/week?id=${encodeURIComponent(curCat)}&type=${encodeURIComponent(curType)}`
           + (p > 1 ? '&page=' + p : ''));
         try {
           const r = await api.weekFilter(curCat, curType, p, controller.signal);
           if (destroyed || isInactive(ctx) || controller.signal.aborted || seq !== loadSeq) return;
           const d = r.data || {};
-          const rawItems = d.list || [];
+          const rawItems = Array.isArray(d.list) ? d.list : [];
+          pagerWrap.replaceChildren();
           const items = filterComics(rawItems, setting.blockedTagList || []);
           listWrap.replaceChildren(items.length ? h('div', { class: 'grid' }, items.map(comicCard))
             : h('div', { class: 'empty' }, h('div', { class: 'big' }, icon('calendar-days', 40)),
-              rawItems.length ? '本页作品已被筛选条件隐藏' : '该期暂无内容'));
+              rawItems.length ? '本页作品已被筛选条件隐藏' : '该期暂无内容',
+              rawItems.length ? h('a', { class: 'btn', href: '#/blocked-tags' }, '查看屏蔽设置') : null,
+              p > 1 ? h('button', { class: 'btn', type: 'button', onclick: () => load(1) }, '回到第一页') : null));
           const total = Number(d.total) || 0;
           const pages = Math.max(1, Math.ceil(total / 20));
           if (pages > 1) {
@@ -1136,7 +1209,8 @@ export function weekView(root, params, ctx) {
           }
         } catch (e) {
           if (destroyed || isInactive(ctx) || controller.signal.aborted || isAbort(e) || seq !== loadSeq) return;
-          listWrap.replaceChildren(errorBox(e.message, () => load(p)));
+          if (retain && e.status !== 401 && e.status !== 403) toast('刷新失败，保留原列表');
+          else listWrap.replaceChildren(errorBox(e.message, () => load(p)));
         } finally {
           if (loadController === controller) loadController = null;
         }

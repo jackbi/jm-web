@@ -25,7 +25,7 @@ async function run(chromium, previousRoot) {
         const cards = tab.locator('.grid a.comic-card');
         const elements = tab.locator('#main *');
         await tab.goto(origin + '/#/');
-        await tab.locator('.swiper .slide.on').waitFor();
+        await tab.locator('.home-content > .hscroll:not(.continue-strip) a').first().waitFor();
         await tab.waitForTimeout(190);
         const home = await elements.count();
         await tab.goto(origin + '/#/search?q=sea');

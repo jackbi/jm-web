@@ -144,12 +144,14 @@ async function checkBrowse({ state, origin, createTab }) {
   const settle = () => tab.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await open('');
-  await tab.locator('.home-content .swiper').waitFor();
+  await tab.locator('.continue-card').first().waitFor();
   await tab.locator('.hscroll:not(.continue-strip) a').first().waitFor();
   await settle();
   const homeElements = await tab.locator('#main *').count();
   assert(homeElements < 1600, '远处的横条不能创建全部作品节点');
   assert(await tab.locator('.shelf-placeholder').count() > 8);
+  assert.equal(await tab.locator('.swiper').count(), 0, '有续读时精选直接铺开');
+  assert.equal(count('favorites'), 0, '未开启个性化推荐时首页不能访问收藏');
   const strips = tab.locator('.hscroll:not(.continue-strip)');
   const rail = strips.nth(9);
   await rail.evaluate(el => el.scrollIntoView({ block: 'center' }));
@@ -693,7 +695,7 @@ async function checkControls({ origin, createTab }) {
 async function checkLayouts({ origin, createTab }) {
   const sizes = [[320, 580], [390, 844], [667, 300], [812, 375], [900, 680], [1366, 800]];
   const pages = [
-    ['', '.swiper .slide.on'], ['category', '.category-grid'], ['category/list?c=cat1', '.search-page .grid a'],
+    ['', '.home-content > .hscroll a'], ['category', '.category-grid'], ['category/list?c=cat1', '.search-page .grid a'],
     ['week', '.pager'], ['search', '.search-input-wrap'], ['search?q=sea', '.search-page .grid a'],
     ['album/100', '.chapter-item.is-current'], ['favorites', '.comic-card-stack'], ['user', '.user-page'],
     ['settings', '.settings-page'], ['downloads', '.download-center'], ['local-history', '.history-page'],

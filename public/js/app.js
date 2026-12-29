@@ -541,7 +541,8 @@ function highlightNav(path, searchParams = null) {
   const primary = ['home', 'week', 'category', 'user'].includes(key) || library;
   topbar.dataset.view = library ? 'library' : key;
   topbar.classList.toggle('secondary', !primary);
-  routeTitle.textContent = pageTitles[key] || '';
+  const listTitle = ['category/list', 'promote/list'].includes(key) && searchParams?.get('title');
+  routeTitle.textContent = listTitle || pageTitles[key] || '';
   backAction.hidden = primary || key === 'read';
   backAction.dataset.parent = key === 'category/list' ? '#/category'
     : ['home', 'album', 'promote/list', 'search', 'category', 'week'].includes(key) ? '#/'

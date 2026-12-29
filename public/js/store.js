@@ -236,6 +236,22 @@ export function getLocalHistory() {
   }));
 }
 
+/** 只描述当前话的阅读位置。旧记录不补话号，页数不可靠时不画进度。 */
+export function readingPosition(record, { compact = false, showTotal = true } = {}) {
+  const name = typeof record?.chapterName === 'string' ? record.chapterName.trim() : '';
+  const short = name.match(/^第\s*\d+\s*[话話章回集]/)?.[0];
+  const chapter = compact && short ? short : name;
+  const page = record?.page == null || record.page === '' ? NaN : Number(record.page) + 1;
+  const total = Number(record?.total);
+  const validPage = Number.isSafeInteger(page) && page > 0;
+  const validTotal = validPage && Number.isSafeInteger(total) && total >= page;
+  const pages = !validPage ? '' : showTotal && validTotal ? `${page} / ${total} 页` : `第 ${page} 页`;
+  return {
+    text: [chapter, pages].filter(Boolean).join(' · '),
+    percent: validTotal ? Math.max(1, Math.round(page * 100 / total)) : null,
+  };
+}
+
 export function recordLocalHistory(entry) {
   const list = getLocalHistory().filter((it) => !(String(it.aid || '') === String(entry.aid || '')
     && String(it.photoId || '') === String(entry.photoId || '')));

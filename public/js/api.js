@@ -283,9 +283,9 @@ export const api = {
   chapterAi: (aid, photoId, signal) => request(`/chapter-ai?aid=${encodeURIComponent(aid)}${photoId ? `&photoId=${encodeURIComponent(photoId)}` : ''}`, { signal }),
   search: (q, o, page, signal) => request(`/search?q=${encodeURIComponent(q)}&o=${o}&page=${page}`, { signal }),
   categories: (signal) => request('/categories', { signal }),
-  categoryFilter: (c, o, page, signal) => request(`/categories_filter?c=${encodeURIComponent(c)}&o=${o}&page=${page}`, { signal }),
+  categoryFilter: (c, o, page, signal) => request(`/categories_filter?c=${encodeURIComponent(c)}&o=${encodeURIComponent(o)}&page=${page}`, { signal }),
   week: (signal) => request('/week', { signal }),
-  weekFilter: (id, type, page, signal) => request(`/week_filter?id=${id}&type=${type}&page=${page}`, { signal }),
+  weekFilter: (id, type, page, signal) => request(`/week_filter?id=${encodeURIComponent(id)}&type=${encodeURIComponent(type)}&page=${page}`, { signal }),
   comments: (aid, page, signal) => request(`/comments?aid=${aid}&page=${page}`, { signal }),
   userComments: (uid, page, signal) => request(`/user_comments?uid=${uid}&page=${page}`, { signal }),
   comment: (aid, content, status, commentId) =>
