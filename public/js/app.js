@@ -9,8 +9,7 @@ import { registerOfflineWorker } from './offline.js';
 import { NAV_STATE_KEY, hashRouteKey, rememberRouteEntry, backWithinApp } from './navigation.js';
 // advanced.js 承载本地应用锁，必须在任何网络探测前就绪，因此保持静态导入。
 import {
-  blockedTagsView, paletteView, securityView, backupView, personasView,
-  aiView, networkView, logsView, extractCodeView, cacheView, aboutView,
+  blockedTagsView, paletteView, securityView, backupView, cacheView,
   prepareAdvancedRuntime, installAdvancedRuntime, isLocalAppLocked,
 } from './advanced.js';
 
@@ -29,6 +28,8 @@ const loadReader = lazyModule(() => import('./reader.js'));
 const loadDownloadView = lazyModule(() => import('./download-view.js'));
 const loadUser = lazyModule(() => import('./user.js'));
 const loadFeedback = lazyModule(() => import('./feedback.js'));
+const loadAssistant = lazyModule(() => import('./assistant.js'));
+const loadMaintenance = lazyModule(() => import('./maintenance.js'));
 const loadAnalytics = lazyModule(() => import('./analytics-view.js'));
 
 // 模块加载期间路由可能已经离开；此时不得再向共享的 main 渲染旧页面。
@@ -209,13 +210,13 @@ const routes = [
   { re: /^\/palette\/?$/, view: (r) => paletteView(r) },
   { re: /^\/security\/?$/, view: (r) => securityView(r) },
   { re: /^\/backup\/?$/, view: (r) => backupView(r) },
-  { re: /^\/personas\/?$/, view: (r) => personasView(r) },
-  { re: /^\/ai\/?$/, view: (r, m, q, ctx) => aiView(r, m, q, ctx) },
-  { re: /^\/network\/?$/, view: (r, m, q, ctx) => networkView(r, m, q, ctx) },
-  { re: /^\/logs\/?$/, view: (r, m, q, ctx) => logsView(r, m, q, ctx) },
-  { re: /^\/extract\/?$/, view: (r) => extractCodeView(r) },
+  { re: /^\/personas\/?$/, view: lazyView(loadAssistant, (mod, r, m, q, ctx) => mod.personasView(r, m, q, ctx)) },
+  { re: /^\/ai\/?$/, view: lazyView(loadAssistant, (mod, r, m, q, ctx) => mod.aiView(r, m, q, ctx)) },
+  { re: /^\/network\/?$/, view: lazyView(loadMaintenance, (mod, r, m, q, ctx) => mod.networkView(r, m, q, ctx)) },
+  { re: /^\/logs\/?$/, view: lazyView(loadMaintenance, (mod, r, m, q, ctx) => mod.logsView(r, m, q, ctx)) },
+  { re: /^\/extract\/?$/, view: lazyView(loadMaintenance, (mod, r, m, q, ctx) => mod.extractCodeView(r, m, q, ctx)) },
   { re: /^\/cache\/?$/, view: (r) => cacheView(r) },
-  { re: /^\/about\/?$/, view: (r, m, q, ctx) => aboutView(r, m, q, ctx) },
+  { re: /^\/about\/?$/, view: lazyView(loadMaintenance, (mod, r, m, q, ctx) => mod.aboutView(r, m, q, ctx)) },
   { re: /^\/settings\/?$/, view: lazyView(loadUser, (mod, r, _m, _q, ctx) => mod.settingsView(r, ctx)) },
 ];
 

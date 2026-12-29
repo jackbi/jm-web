@@ -526,7 +526,10 @@ class MockServerResponse extends EventEmitter {
     assert.ok(preloads.includes(importMap['/js/app.js']) && preloads.includes(importMap['/js/api.js'])
       && preloads.includes(importMap['/js/navigation-cache.js']), '必须预加载入口及其传递依赖');
     assert.ok(preloads.every((href) => Object.values(importMap).includes(href)), 'modulepreload 只能指向版本化 URL');
-    assert.ok(!preloads.includes(importMap['/js/reader.js']), '懒加载模块不得预加载');
+    for (const name of ['reader', 'assistant', 'maintenance']) {
+      const specifier = '/js/' + name + '.js';
+      assert.ok(importMap[specifier] && !preloads.includes(importMap[specifier]), specifier + ' 必须版本化但不得预加载');
+    }
     assert.ok(indexHtml.indexOf('type="importmap"') < indexHtml.indexOf('rel="modulepreload"'),
       'import map 必须先于 modulepreload');
     const importMapHash = crypto.createHash('sha256').update(importMapText).digest('base64');

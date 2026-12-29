@@ -179,7 +179,10 @@ global.setTimeout = (callback, delay) => {
     '启动、窗口聚焦、可见性恢复、解锁和 paste 事件都不得调用 Clipboard.readText');
 
   const source = fs.readFileSync(advancedPath, 'utf8');
-  assert.strictEqual((source.match(/navigator\.clipboard\.readText\(\)/g) || []).length, 1,
+  const moduleDir = path.dirname(advancedPath);
+  const reads = fs.readdirSync(moduleDir).filter(file => file.endsWith('.js')).flatMap(file =>
+    (fs.readFileSync(path.join(moduleDir,file), 'utf8').match(/navigator\.clipboard\.readText\(\)/g) || []).map(() => file));
+  assert.deepEqual(reads, ['maintenance.js'],
     'Clipboard.readText 只能保留在用户显式点击的“读取剪贴板”按钮中');
   assert.match(source, /document\.addEventListener\('paste', handleClipboardPaste\)/,
     '自动检测必须基于用户触发的 paste 事件');

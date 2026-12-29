@@ -75,12 +75,12 @@ function jsonResponse(body, status = 200) {
 
 (async () => {
   const readerUrl = pathToFileURL(path.resolve(__dirname, '..', 'public', 'js', 'reader.js')).href;
-  const advancedUrl = pathToFileURL(path.resolve(__dirname, '..', 'public', 'js', 'advanced.js')).href;
+  const toolsUrl = pathToFileURL(path.resolve(__dirname, '..', 'public', 'js', 'maintenance.js')).href;
   const apiUrl = pathToFileURL(path.resolve(__dirname, '..', 'public', 'js', 'api.js')).href;
   const uiUrl = pathToFileURL(path.resolve(__dirname, '..', 'public', 'js', 'ui.js')).href;
   const viewsUrl = pathToFileURL(path.resolve(__dirname, '..', 'public', 'js', 'views.js')).href;
   const { normalizeChapterImages, normalizeReaderSeries } = await import(readerUrl);
-  const { networkView, logsView, aboutView } = await import(advancedUrl);
+  const { networkView, logsView, aboutView } = await import(toolsUrl);
   const {
     COMMENT_PAGE_SIZE, imgSrc, chapterImgSrc, commentAvatarSrc, commentContentText,
     commentPageCount, commentPageHasMore, isCommentSpoiler,
@@ -467,7 +467,7 @@ function jsonResponse(body, status = 200) {
 
   // 日志按钮在无 Clipboard API 或 403 时的行为由统一 try/catch 保护；静态确认
   // 不允许未来又退回裸 Promise 链而产生 unhandled rejection。
-  const source = require('fs').readFileSync(path.resolve(__dirname, '..', 'public', 'js', 'advanced.js'), 'utf8');
+  const source = require('fs').readFileSync(path.resolve(__dirname, '..', 'public', 'js', 'maintenance.js'), 'utf8');
   assert.ok(source.includes("typeof navigator.clipboard.writeText !== 'function'"));
   assert.ok(source.includes("opsRequest('/logs', { method: 'DELETE', signal: ctx?.signal }, secret)"));
 

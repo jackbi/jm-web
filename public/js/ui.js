@@ -692,6 +692,14 @@ export function loadingBox(text = '加载中…') {
     h('div', { class: 'spinner', 'aria-hidden': 'true' }), h('div', null, text));
 }
 
+export function isViewInactive(ctx) {
+  return !!(ctx && (ctx.signal?.aborted || (typeof ctx.isActive === 'function' && !ctx.isActive())));
+}
+
+export function groupTitle(title) {
+  return h('div', { class: 'setting-item setting-section-title' }, h('div', { class: 'lab' }, title));
+}
+
 /** 所有普通子页由路由外壳提供返回动作和窄屏标题，不再重复渲染父级箭头。 */
 export function pageTitle(title, subtitle = '') {
   return h('div', { class: 'list-head route-heading' },

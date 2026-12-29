@@ -133,6 +133,7 @@ async function request(path, opts = {}) {
     const err = new Error((json && json.error) || `请求失败（${res.status}）`);
     err.status = res.status;
     err.needAuth = json && json.needAuth;
+    err.opsLogin = json?.opsLogin === true;
     if (res.status === 401 && requestEpoch === identityEpoch) {
       // 保留当前请求的 401 错误，不用自己的 abort 将它遮成 AbortError。
       // needAuth 401 = 站点访问门禁失效：只派发重新验证事件，由应用单实例
