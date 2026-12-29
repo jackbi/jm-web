@@ -337,6 +337,157 @@ async function extract({createTab,origin}) {
   console.log('显式粘贴、编号去重、超长数字不拆分与结果失效通过');
 }
 
+async function assistant({createTab,origin,state}) {
+  // 用真正的本地分块响应而非等待整段回复后 fulfill，覆盖停止、部分内容和路由销毁。
+  const original = state.handleApi;
+  let enabled = false, outcome = 'ok', paused = null;
+  const chats = [], lookups = [];
+  const chunk = text => 'data: ' + JSON.stringify({choices:[{delta:{content:text}}]}) + '\r\n\r\n';
+  const done = 'data: [DONE]\n\n';
+  state.handleApi = (url,res) => {
+    if (url.pathname === '/api/ai/config') {
+      res.writeHead(200,{'Content-Type':'application/json'});
+      res.end(JSON.stringify({enabled,searchEnabled:true,searxngConfigured:false}));
+      return true;
+    }
+    if (!['/api/ai/chat','/api/ai/search'].includes(url.pathname)) return original(url,res);
+    let body = '';
+    res.req.setEncoding('utf8');
+    res.req.on('data', block=>{ body+=block; });
+    res.req.on('end',()=>{
+      const request = JSON.parse(body);
+      if (url.pathname.endsWith('/search')) {
+        lookups.push(request);
+        res.writeHead(200,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({results:[{url:'javascript:alert(1)',title:'引用',content:'摘录'}]}));
+        return;
+      }
+      chats.push(request);
+      res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store'});
+      if (outcome === 'ok') res.end(chunk('**第一段**') + chunk('，回答 ' + chats.length) + done);
+      else if (outcome === 'empty') res.end(done);
+      else {
+        paused = res;
+        res.write(chunk('测试分段\n'.repeat(160) + '还在生成'));
+      }
+    });
+    return true;
+  };
+  const tab = await createTab(320,612);
+  const input = tab.locator('.ai-input');
+  const preferences = tab.locator('.ai-preferences');
+  const info = tab.locator('.ai-note:not(.ai-storage)');
+  const stop = tab.getByRole('button',{name:'停止',exact:true});
+  const latest = tab.locator('.ai-message.assistant .ai-message-body').last();
+  const stored = () => tab.evaluate(()=>JSON.parse(localStorage.jmw_ai_sessions || '[]'));
+  try {
+    await tab.goto(origin + '/#/ai');
+    await tab.getByText('AI 服务尚未配置').waitFor();
+    assert.equal(await input.count(),0);
+    assert.deepEqual(await stored(),[]);
+    enabled = true;
+    await tab.getByText('重新检查').click();
+    await preferences.click();
+    await tab.getByText('管理人格').click();
+    await tab.getByText('新建人格').click();
+    const form = tab.locator('#persona-editor');
+    await form.getByLabel('名称').fill('向导');
+    await form.getByLabel('自定义提示').fill('按顺序回答');
+    await tab.getByText('保存人格').click();
+    await tab.locator('.persona-row').waitFor();
+    await tab.goBack();
+    await preferences.click();
+    await tab.getByRole('combobox',{name:'对话人格'}).selectOption({label:'向导'});
+    await tab.getByText('深度思考').click();
+    await tab.getByText('搜索来源与范围').click();
+    await tab.getByLabel('结果条数').fill('8');
+    await tab.getByLabel('结果条数').blur();
+    await tab.keyboard.press('Escape');
+    assert(await preferences.evaluate(el=>el===document.activeElement));
+    await input.fill('今天的问题');
+    await input.press('Enter');
+    await latest.locator('strong').waitFor();
+    assert.equal(await latest.innerText(),'第一段，回答 1');
+    assert.equal(chats[0].persona.name,'向导');
+    assert(chats[0].think);
+    assert.equal(lookups[0].resultCount,8);
+    assert.equal(await tab.locator('.ai-citations a').count(),0);
+    assert.equal(await tab.locator('.ai-citations li').count(),1);
+    await tab.locator('.ai-message.user').getByText('编辑').click();
+    await tab.locator('.jmw-modal-textarea').fill('重新提问');
+    await tab.getByRole('button',{name:'保存并重新生成'}).click();
+    await latest.filter({hasText:'回答 2'}).waitFor();
+    assert.equal(lookups.length,1);
+    await tab.getByLabel('上一个分支').click();
+    await latest.filter({hasText:'回答 1'}).waitFor();
+    await tab.getByLabel('下一个分支').click();
+    await latest.filter({hasText:'回答 2'}).waitFor();
+    const branches = (await stored())[0].messages[0].branches;
+    assert.deepEqual(branches.map(b => b.followingMessages.length),[1,0], '活动分支不应递归重复保存后文');
+    await input.fill('待发送内容');
+    await tab.locator('.ai-mobile-new').click();
+    assert.equal(await input.inputValue(),'');
+    await tab.locator('.ai-mobile-menu').click();
+    await tab.locator('.ai-session').getByText('今天的问题').click();
+    assert.equal(await input.inputValue(),'待发送内容');
+    assert(!(await tab.evaluate(()=>localStorage.jmw_ai_sessions.includes('待发送内容'))));
+    outcome = 'slow';
+    await input.fill('需要较长回答');
+    await input.press('Enter');
+    await latest.filter({hasText:'还在生成'}).waitFor();
+    await tab.setViewportSize({width:640,height:320});
+    await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert(await stop.evaluate(el=>{
+      const r = el.getBoundingClientRect();
+      return r.top>=0 && r.bottom<=innerHeight && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    }));
+    const conversation = tab.locator('.ai-conversation');
+    await conversation.evaluate(el => {
+      el.scrollTop = 0; window.savedFirst = el.firstElementChild;
+    });
+    await tab.locator('.ai-latest').waitFor();
+    paused.write(chunk('新增结束段'));
+    await latest.filter({hasText:'新增结束段'}).waitFor();
+    assert(await conversation.evaluate(el=>el.scrollTop < 5 && window.savedFirst === el.firstElementChild));
+    await stop.click();
+    await info.filter({hasText:'已停止生成'}).waitFor();
+    assert((await stored())[0].messages.at(-1).interrupted);
+    assert(await conversation.evaluate(el=>el.scrollTop < 5));
+    await tab.locator('.ai-latest').click();
+    await tab.locator('.ai-latest').waitFor({state:'hidden'});
+    if (paused && !paused.destroyed) paused.end(done);
+    outcome = 'empty';
+    await tab.getByText('重新生成',{exact:true}).click();
+    await info.filter({hasText:'没有收到回复'}).waitFor();
+    assert((await stored())[0].messages.at(-1).content.includes('新增结束段'));
+    assert.equal(chats.length,4);
+    await tab.locator('.ai-mobile-menu').click();
+    await tab.locator('.ai-session-delete').first().click();
+    await tab.keyboard.press('Escape');
+    assert.equal((await stored()).length,1);
+    await tab.locator('.ai-session-delete').first().click();
+    await tab.getByRole('button',{name:'删除对话',exact:true}).click();
+    await tab.locator('.ai-empty-state').waitFor();
+    assert.deepEqual(await stored(),[]);
+    await tab.keyboard.press('Escape');
+    await tab.locator('.ai-sidebar').waitFor({state:'hidden'});
+    await input.fill('离开路由');
+    outcome = 'slow';
+    await input.press('Enter');
+    await latest.filter({hasText:'还在生成'}).waitFor();
+    await tab.goto(origin + '/#/settings');
+    await tab.locator('.setting-group').first().waitFor();
+    if (paused && !paused.destroyed) paused.end(chunk('离开后不应写入') + done);
+    assert.equal((await stored())[0].messages.length,1);
+    assert(!await tab.locator('body').evaluate(b=>b.classList.contains('in-chat')));
+  } finally {
+    if (paused && !paused.destroyed && !paused.writableEnded) paused.end();
+    state.handleApi = original;
+    await tab.context().close();
+  }
+  console.log('AI 未配置只读、人格、设置、搜索、分支与草稿隔离、真实分块、上翻、停止、重试与离开清理通过');
+}
+
 async function run(engine) {
   await withSite(engine, async site => {
     await statistics(site);
@@ -344,6 +495,7 @@ async function run(engine) {
     await entry(site);
     await operations(site);
     await extract(site);
+    await assistant(site);
   });
 }
 if (require.main === module) {

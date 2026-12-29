@@ -532,7 +532,7 @@ const pageTitles = {
   settings: '设置', advanced: '设置', 'blocked-tags': '内容偏好', palette: '外观与配色',
   security: '应用锁', backup: '备份与恢复', cache: '存储管理', personas: '对话人格',
   network: '网络设置', logs: '运行日志', extract: '识别编号', feedback: '反馈留言',
-  about: '关于', analytics: '数据统计', popular: '本站人气',
+  ai: 'AI 对话', about: '关于', analytics: '数据统计', popular: '本站人气',
 };
 
 function highlightNav(path, searchParams = null) {

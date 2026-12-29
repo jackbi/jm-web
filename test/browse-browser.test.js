@@ -699,7 +699,7 @@ async function checkLayouts({ origin, createTab }) {
     ['week', '.pager'], ['search', '.search-input-wrap'], ['search?q=sea', '.search-page .grid a'],
     ['album/100', '.chapter-item.is-current'], ['favorites', '.comic-card-stack'], ['user', '.user-page'],
     ['settings', '.settings-page'], ['downloads', '.download-center'], ['local-history', '.history-page'],
-    ['advanced', '.advanced-hub-page'], ['promote/list?id=3', '.grid a'], ['read/7091?aid=100', '.r-page-media img'],
+    ['advanced', '.preferences-page .disclosure[open] a[href="#/ai"]'], ['promote/list?id=3', '.grid a'], ['read/7091?aid=100', '.r-page-media img'],
   ];
   const errors = [];
   for (const [width, height] of sizes) {
