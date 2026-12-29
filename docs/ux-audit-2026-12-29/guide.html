@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>JM Web · 设计与交互指南</title>
+<link rel="stylesheet" href="demo.css">
+<style>
+:root{--max:1120px}
+html{scroll-padding-top:16px}
+body:not(.reading){padding:0 0 60px}
+.wrap{width:min(calc(100% - 56px),var(--max));margin:auto}
+header,.brand-box,.jump-box,.section-top,.legend,.sample-tools,.status-body,.strip,.swatch,.work{display:flex;align-items:center}
+header{min-height:84px;justify-content:space-between;gap:18px;border-bottom:1px solid var(--rule)}
+.brand-box,.jump-box{gap:18px}
+.brand-box>span{color:var(--muted);border-left:1px solid var(--edge);padding-left:19px}
+.brand-box .wordmark{width:auto;gap:12px}
+.brand-box .wordmark b{display:block;font-size:18px;letter-spacing:0}
+.jump-box a{display:inline-flex;align-items:center;min-height:44px;font-weight:600;font-size:14px}
+.jump-box button{border-radius:22px;padding-inline:14px}
+.intro-block{display:grid;grid-template-columns:1fr auto;align-items:end;gap:16px;padding:56px 0 32px}
+.suptitle{font-size:14px;font-weight:650;color:var(--action);letter-spacing:.05em;display:block;margin-bottom:12px}
+h1{font-size:clamp(32px,4.3vw,50px);letter-spacing:-1.5px;text-wrap:balance}
+p{font-size:15px;color:var(--muted);line-height:1.8}
+.intro-block p{font-size:16px;max-width:710px;margin-top:12px}
+.textlink{color:var(--action);font-weight:600;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 30%,transparent);text-underline-offset:4px}
+.mini-nav{display:flex;flex-wrap:wrap;gap:6px 28px}
+.mini-nav a{min-height:44px;display:flex;align-items:center}
+#board{width:100%;height:auto;aspect-ratio:1480/895;border-radius:18px;margin:0 0 12px}
+section{padding-block:44px 16px;border-top:1px solid var(--edge);margin-top:28px}
+h2{font-size:clamp(23px,2.5vw,31px);letter-spacing:-.7px;text-wrap:balance}
+h3{font-size:18px;margin:0 0 9px}
+.section-top{justify-content:space-between;gap:15px;margin-bottom:22px;flex-wrap:wrap}
+.section-top h2 b{font:bold .65em "Segoe UI",sans-serif;letter-spacing:0;color:var(--action);margin-right:16px}
+.roadmap{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border:1px solid var(--rule);background:var(--panel);border-radius:16px;overflow:hidden}
+.roadmap a{display:block;padding:22px 18px}
+.roadmap a+a{border-left:1px solid var(--edge)}
+.roadmap strong{display:flex;justify-content:space-between;gap:10px;font-size:19px;margin-bottom:7px}
+.roadmap strong::after{content:"↗";font-weight:400;font-size:16px;color:var(--action)}
+.roadmap em{font-style:normal;font-size:14px;color:var(--muted);line-height:1.7}
+.roadmap a:focus-visible{outline-offset:-3px}
+.strip{padding:24px 0 0;gap:18px 28px;align-items:start}
+.strip h3{font-size:16px;line-height:1.8;min-width:128px}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.84fr);gap:32px 5%;align-items:start}
+.stage .trial{min-width:0;background:var(--panel);padding:24px;border-radius:16px}
+.sample-tools{gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.sample-tools button{min-width:44px;border-radius:10px;font-size:14px;min-height:44px;font-weight:550;padding:0 12px;background:var(--paper)}
+.sample-tools [aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.status-body{gap:15px;align-items:center;padding:19px;min-height:150px;border-radius:12px;background:var(--paper)}
+.status-body .cover,.status-body .stand-in{width:68px;flex:none;border-radius:7px}
+.status-body p{font-size:13px;line-height:1.6;margin-top:6px}
+.status-body strong{font-size:16px}
+.stand-in{aspect-ratio:3/4;background:var(--press)}
+.line{display:block;border-radius:5px;background:var(--press);height:12px;width:125px;max-width:100%;margin-bottom:12px}
+.line+.line{width:76px}
+.status-body>div{flex:1;min-width:0}
+.status-body .sub,.status-body .primary{flex:none}
+.alert-text{color:var(--danger)}
+.status-body .ok-text{color:var(--success)}
+.legend{gap:12px;align-items:baseline;margin:17px 2px 0;min-height:52px}
+.legend span{flex:none;color:var(--muted);font-size:13px}
+.legend p{font-size:14px;color:var(--ink)}
+dl{margin:0}
+dt{font-size:16px;font-weight:650;margin:0 0 4px}
+dd{margin:0 0 20px;padding-bottom:20px;border-bottom:1px solid var(--rule);font-size:14px;line-height:1.8;color:var(--muted)}
+dd:last-child{margin:0;padding:0;border:0}
+.colors{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:32px;row-gap:10px;margin-bottom:18px}
+.swatch{padding-block:10px;gap:13px;min-height:72px}
+.swatch>span{border:1px solid var(--rule);border-radius:13px;display:grid;place-items:center;width:56px;height:56px;flex:none;font-size:20px;font-weight:650}
+.swatch small{display:block;font:13px/1.6 Consolas,monospace;color:var(--muted);margin-top:3px}
+.contrast{display:flex;gap:15px;align-items:flex-start}
+.contrast strong{white-space:nowrap}
+.subnote{color:var(--muted);font-size:14px}
+.spec{display:grid;grid-template-columns:repeat(3,1fr);gap:26px;margin-top:32px}
+.spec>div{padding-top:14px;border-top:2px solid var(--ink)}
+.spec p{font-size:14px}
+.work{gap:20px;border-bottom:1px solid var(--rule);padding:16px 0;align-items:baseline}
+.work a:first-child{min-width:140px;font-size:16px;font-weight:650}
+.work a:first-child:after{content:' ↗';color:var(--action);font-size:14px}
+.work p{flex:1;line-height:1.65;font-size:14px}
+.work p:nth-child(3){color:var(--ink)}
+.work:last-child{border-bottom:0}
+.group-head{display:grid;grid-template-columns:140px 1fr 1fr;gap:20px;color:var(--muted);font-size:14px;border-bottom:1px solid var(--edge);padding-bottom:9px}
+.milestones{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:42px;row-gap:28px}
+.milestones h3{display:flex;align-items:center;gap:12px}
+.milestones b{color:var(--action);font:650 16px "Segoe UI"}
+footer{margin-top:46px;padding-top:16px;border-top:1px solid var(--rule);display:flex;gap:22px;flex-wrap:wrap;align-items:center}
+footer span{margin-right:auto}
+footer a{display:inline-flex;align-items:center;min-height:44px}
+@media (hover:hover){a:hover{color:var(--action)} .roadmap a:hover{background:var(--press)}.primary:hover{color:var(--on-action)}}
+@media(max-width:960px){
+ .stage{grid-template-columns:1fr;gap:24px}
+ .roadmap{grid-template-columns:1fr 1fr}
+ .roadmap a+a{border:0}
+ .roadmap a{border-bottom:1px solid var(--edge)!important}
+ .roadmap a:nth-child(odd):not(:last-child){border-right:1px solid var(--edge)}
+ .roadmap a:last-child{grid-column:1/-1;border:0!important}
+ .colors{grid-template-columns:1fr 1fr}
+ .intro-block{grid-template-columns:1fr;padding-top:33px}
+ .intro-block a{justify-self:start}
+ .brand-box>span{display:none}
+}
+@media(max-width:680px){
+ .wrap{width:calc(100% - 32px)}
+ header{min-height:68px;gap:8px}
+ .jump-box,.brand-box .wordmark{gap:10px}
+ .jump-box a:first-child{display:none}
+ .jump-box button{padding-inline:10px}
+ .brand-box .wordmark b{font-size:16px}
+ .roadmap,.milestones,.spec{grid-template-columns:1fr}
+ .roadmap a{padding:16px;border-right:0!important}
+ .roadmap strong{font-size:17px}
+ #board{border-radius:9px}
+ .mini-nav{gap:0 18px;font-size:14px}
+ .strip,.work{display:block}
+ .work p{margin-top:8px}
+ .work p+p:before{content:"JM　";color:var(--action);font:650 13px "Segoe UI"}
+ .group-head{display:none}
+ .stage .trial{padding:14px}
+ .sample-tools{margin-bottom:14px}
+ .sample-tools button{font-size:13px;padding-inline:10px}
+ .status-body{padding:14px;gap:12px;flex-wrap:wrap}
+ .status-body .cover,.status-body .stand-in{width:53px}
+ .status-body a{width:100%}
+ .status-body>div{min-width:135px}
+ .status-body>div:only-child{min-width:100%}
+ .colors{gap:8px}
+ .swatch{gap:9px}
+ .swatch>span{width:40px;height:44px}
+ .swatch strong{font-size:14px}
+ .swatch small{font-size:12px}
+ section{padding-top:26px;margin-top:16px}
+ .spec{gap:20px}
+}
+@media(max-width:360px){
+ .brand-box .wordmark b{font-size:14px}
+ .jump-box a{font-size:13px}
+ .swatch>span{width:34px;height:40px}
+}
+</style>
+</head>
+<body id="top">
+<div class="wrap">
+<header>
+  <div class="brand-box"><a href="review.html" class="wordmark"><span>JM</span><b>设计指南</b></a><span>JM Web · 2026.12</span></div>
+  <div class="jump-box"><a href="review.html">改版对照</a><a href="index.html">交互原型 ↗</a><button type="button" class="sub theme">切换深色</button></div>
+</header>
+<main>
+<div class="intro-block">
+  <div><span class="suptitle">JM Web　/　阅读体验</span>
+  <h1>先找到书，再展开工具。</h1>
+  <p>首页接着读，书架找回作品，详情决定从哪一话开始。界面让封面和正文占主要位置，管理、导出、诊断在需要时出现。</p></div>
+  <a href="review.html#shelf" class="primary">查看 18 组对照　↗</a>
+</div>
+<a href="index.html" aria-label="试用这些页面"><img id="board" width="1480" height="895" src="preview.jpg" alt="首页、书架、作品详情和阅读工具的交互稿"></a>
+<nav class="mini-nav" aria-label="本页章节"><a href="#nav">导航分工</a><a href="#states">交互状态</a><a href="#visual">视觉规范</a><a href="#sources">产品对照</a><a href="#plan">实施顺序</a></nav>
+<section id="nav">
+  <div class="section-top"><h2><b>01</b>同一组入口，适应不同屏幕</h2><a class="textlink" href="review.html#desktop">桌面布局对照 ↗</a></div>
+  <div class="roadmap">
+    <a href="index.html#home"><strong>首页</strong><em>一键续读。无记录或隐藏时直接展示精选。</em></a>
+    <a href="index.html#category"><strong>分类</strong><em>按题材进入，排序留在结果里。榜单单独标来源。</em></a>
+    <a href="index.html#week"><strong>每周</strong><em>保留追更捷径，同一行切换类型和期数。</em></a>
+    <a href="index.html#shelf"><strong>书架</strong><em>默认仍能看收藏更新。历史、离线各有独立分区。</em></a>
+    <a href="index.html#me"><strong>我的</strong><em>账号、偏好、设备与帮助。维护功能不占首页。</em></a>
+  </div>
+  <div class="strip"><h3>手机 → 桌面</h3><p>手机用底栏，900 px 起沿用顶部导航。搜索、详情只给一个返回动作。阅读器独占视口，目录只滚动面板本身。切换宽度保留搜索草稿、阅读进度和来源位置。</p></div>
+  <div class="strip"><h3>封面 → 操作</h3><p>发现和收藏点封面看详情，续读卡点进正文。历史和离线里，封面看详情，右侧按钮继续读。整理模式中整张卡只选择，不开书。导出、取消收藏与删除本机数据各自独立。</p></div>
+</section>
+<section id="states">
+  <div class="section-top"><h2><b>02</b>同一条记录，不同状态</h2><span class="subnote">切换样例查看反馈方式 · 不发起请求</span></div>
+  <div class="stage">
+    <div class="trial">
+      <div class="sample-tools" role="group" aria-label="查看界面状态" id="samples"></div>
+      <div id="state-live" aria-live="polite" aria-atomic="true">
+        <div class="status-body" id="cell"></div>
+        <div class="legend"><span>交互规则</span><p id="annotation"></p></div>
+      </div>
+    </div>
+    <dl>
+      <dt>反馈跟随操作位置</dt><dd>查询失败就地重试。追加失败只在末尾提示，已加载内容不消失。批量操作显示计数，停止后不继续发下一项。</dd>
+      <dt>普通选择用面板，长任务进子页</dt><dd>排序、主题、选组适合短面板；备份、应用锁、多步管理要能返回。关闭后焦点回到发起操作的控件。</dd>
+      <dt>先说明影响范围，再允许提交</dt><dd>隐藏入口、取消收藏、移除本机下载、删除账号历史是不同操作。不要用同一个垃圾桶替代所有决定。</dd>
+    </dl>
+  </div>
+</section>
+<section id="visual">
+  <div class="section-top"><h2><b>03</b>颜色表达动作，不装饰每一块</h2><button type="button" class="sub theme">切换深色</button></div>
+  <div class="colors" id="palette"></div>
+  <div class="contrast"><strong id="contrast"></strong><span class="subnote">示例按钮文字与底色对比度。沿用项目现有调色板和明度保护；这里只展示一套默认值。<a href="https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html" class="textlink">对比度依据</a></span></div>
+  <div class="spec">
+    <div><h3>排版与留白</h3><p>390 px 宽，页边 16，书间 12。页标题 24、组标题 20、作品名 14、辅助信息 12–13。封面统一 3:4，标题最多两行，长标题可切完整列表。</p></div>
+    <div><h3>形状与层级</h3><p>封面 10、按钮 12、续读区 18、面板 20 px 圆角。以留白和分隔线分组，常规书卡不套第二层白卡。一个任务只给一个最重的实色动作。</p></div>
+    <div><h3>手势与焦点</h3><p>项目目标 44 × 44 px。图标可小，点击区不缩。当前项同时用颜色和下划线或勾选。支持键盘、减少动态效果和安全区；不把悬停或拖动当唯一操作。</p></div>
+  </div>
+</section>
+<section id="sources">
+  <div class="section-top"><h2><b>04</b>11 款产品，各取一种做法</h2><span class="subnote">产品名链接到官方页面 · 右列是 JM 的设计判断</span></div>
+  <div class="group-head"><span>产品</span><span>公开界面或帮助资料</span><span>JM 采用方式</span></div>
+<div class="work"><a target="_blank" rel="noopener noreferrer" href="https://weread.qq.com/">微信读书</a><p>搜索、热搜和可换一组的推荐并存。</p><p>首页可直接输入。推荐可换批，不公开展示私人的历史查询。</p></div>
+<div class="work"><a target="_blank" rel="noopener noreferrer" href="https://manga.bilibili.com/">哔哩哔哩漫画</a><p>首页将分类、更新和排行区分；分类页分维度筛选。 <a target="_blank" rel="noopener noreferrer" class="textlink" href="https://manga.bilibili.com/classify">看分类 ↗</a></p><p>保留分类与每周。只展示生效条件，其余进筛选面板。</p></div>
+<div class="work"><a target="_blank" rel="noopener noreferrer" href="https://manga.bilibili.com/detail/mc25717">B 漫作品页</a><p>阅读与追漫分主次；长目录分区段。</p><p>一处主阅读动作。沿用 JM 的 24 话分段，不照搬分段长度。</p></div>
+<div class="work"><a target="_blank" rel="noopener noreferrer" href="https://www.kuaikanmanhua.com/ranking/">快看漫画</a><p>不同榜单并排，重点作品和后续条目有视觉层次。</p><p>榜单用有序行。区分上游排名与本站人气，不把两组数加总。</p></div>
+<div class="work"><a target="_blank" rel="noopener noreferrer" href="https://support.apple.com/zh-cn/guide/iphone/iphc1af7c57/ios">Apple 图书</a><p>主页承载正在读的书，书库负责组织；阅读页底部可拖动定位。</p><p>首页续读与书架分工；跳页浮到一级工具，不挤进正文。</p></div>
+<div class="work"><a target="_blank" rel="noopener noreferrer" href="https://webtoon.zendesk.com/hc/en-us/articles/360051601031-How-do-I-manage-my-WEBTOON-activity">WEBTOON</a><p>移动端在同一区域管理阅读记录、订阅与下载。</p><p>书架下设收藏、历史、离线，但不合并数据，不共用一个删除动作。</p></div>
+<div class="work"><a target="_blank" rel="noopener noreferrer" href="https://support.spotify.com/mo-zh/article/sort-and-filter/">Spotify</a><p>资料库区分范围筛选与排序，保留下次使用的条件。</p><p>区分“当前收藏中查找”和站内搜索，排序与视图分别记忆。</p></div>
+<div class="work"><a target="_blank" rel="noopener noreferrer" href="https://support.google.com/youtube/answer/7174115?hl=zh-Hans">YouTube</a><p>未看完的视频可从缩略图下方读取进度。</p><p>续读条显示当前话内进度，不把一话的 8/28 当成整本进度。</p></div>
+<div class="work"><a target="_blank" rel="noopener noreferrer" href="https://help.netflix.com/zh-cn/node/115312">Netflix</a><p>续看条目的菜单提供从续看行移除的入口。</p><p>不想在首页看到与彻底删除分开。JM 的账号、本机范围要明示。</p></div>
+<div class="work"><a target="_blank" rel="noopener noreferrer" href="https://help.pinterest.com/en/article/create-a-board-section">Pinterest</a><p>先进入整理，再选中对象并移至分区。</p><p>显式进入管理。浏览态不铺满复选框；选中后不移动书。</p></div>
+<div class="work"><a target="_blank" rel="noopener noreferrer" href="https://support.google.com/googleplay/answer/16914689?hl=zh-Hans">Google Play 图书</a><p>发起下载与完成下载的图标不同，允许移除本机下载。</p><p>未完成和已完成分区。写入成功后才计入可离线阅读话数。</p></div>
+<div class="work"><a target="_blank" rel="noopener noreferrer" href="https://support.microsoft.com/zh-cn/onedrive/what-do-the-onedrive-icons-mean">OneDrive</a><p>联机、同步、本地可用和异常由不同图标区分。</p><p>图标搭配具体范围和数量；浏览器存储不能宣称永久保留。</p></div>
+</section>
+<section id="plan">
+  <div class="section-top"><h2><b>05</b>先排除阻塞，再换骨架</h2><a class="textlink" href="README.md">完整审计与复测方法 ↗</a></div>
+  <div class="milestones">
+    <div><h3><b>P0</b>续读、裁切与表单</h3><p><a class="textlink" href="review.html#end">长卷恢复</a>不能抢回位置或把第 8 页写成第 7 页；<a class="textlink" href="review.html#ai">AI 返回</a>和<a class="textlink" href="review.html#chat">横屏发送</a>可点击；<a class="textlink" href="review.html#guest">登录标签</a>关联输入，短屏减掉重复介绍。不依赖大改即可单独验收。</p></div>
+    <div><h3><b>P1</b>搜索与书架</h3><p>先收起编辑器与管理栏，保留个人列数。在 390 × 844、同为两列时，搜索和收藏首屏完整卡片均从 2 到 4。<a class="textlink" href="review.html#manage">选中首项</a>不再挤动整页。</p></div>
+    <div><h3><b>P1</b>选章与阅读</h3><p>规则连载先用数字，重名、番外用列表。保留<a class="textlink" href="review.html#detail">上次位置</a>。进度条进入阅读工具层，不能以更慢的首图或丢进度为代价。</p></div>
+    <div><h3><b>P2</b>导航与低频页</h3><p>将同一套任务入口扩展到首页、分类、每周和我的。保留现有深链、权限与独立数据边界，再延伸至数据、留言、AI、缓存和诊断。</p></div>
+  </div>
+</section>
+<footer><span class="subnote">基线 613522e　·　几何测量与交互样例，非线上行为统计</span><a class="textlink" href="review.html">界面对照</a><a class="textlink" href="index.html">原型试用</a><a class="textlink" href="#top">回到顶部 ↑</a></footer>
+</main>
+</div>
+<script src="art.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const create=(tag,label,cls)=>{
+  const el=document.createElement(tag);if(label)el.textContent=label;if(cls)el.className=cls;return el;
+};
+const entries=[
+  ['续读','海风和车站','第 91 话 · 第 8 / 28 页','继续阅读','index.html#read/0','只显示确定的进度。若只有页码，不从章节 ID 猜序号。'],
+  ['加载','','','','','保持封面和文字区域的尺寸；等候过长时始终允许退出。'],
+  ['筛选为空','没有符合条件的作品','当前收藏夹 · 已排除 2 项','清除条件',0,'已加载范围内无匹配，不等于收藏为空。先提供可逆操作。'],
+  ['失败','这一组暂时没加载出来','已显示的内容仍可阅读','重试',0,'只重试失败的查询，保留原位置。此处模拟恢复，不发送真实请求。'],
+  ['离线','海风和车站','本机可读 3 话 · 上次第 91 话','离线读','index.html#local/0/91','只把完整副本标成可读。未完成的任务可单独恢复，不能挡住已有的书。'],
+  ['结果未知','1 项还需核对','取消收藏时连接中断，后续 2 项已暂停。','刷新核对',6,'写操作可能已在服务端完成，先停队列再查状态。不能用重试反复切换收藏。'],
+  ['已核对','海风和车站','已核对 · 仍在收藏夹内','查看书架','index.html#shelf','这里只演示一种核对结果。保持暂停，由用户决定是否发起新操作。']
+];
+function paintState(i){
+  const [key,title,detail,cta,dest,rule]=entries[i];
+  for(const [n,button] of [...$('samples').children].entries())button.setAttribute('aria-pressed',String(n===i));
+  const cell=$('cell');cell.replaceChildren();$('annotation').textContent=rule;
+  const box=create('div');
+  if(i===1){
+    cell.append(create('span','','stand-in'),box);
+    box.append(create('span','正在加载作品','sr'),create('span','','line'),create('span','','line'));
+    return;
+  }
+  if([0,4,6].includes(i)){
+    const img=create('img','','cover');img.src=JMArt.uri(JMArt.cover(0));img.alt='';
+    cell.append(img);
+  }
+  cell.append(box);
+  box.append(create('strong',title,[3,5].includes(i)?'alert-text':''),create('p',detail,[4,6].includes(i)?'ok-text':''));
+  if(!cta)return;
+  const link=typeof dest==='string';
+  const next=create(link?'a':'button',cta,i===0?'primary':'sub');
+  if(link)next.href=dest;else next.onclick=()=>{paintState(dest);$('samples').children[dest].focus({preventScroll:true})};
+  cell.append(next);
+}
+entries.forEach(([key],i)=>{
+  const b=create('button',key);b.type='button';b.onclick=()=>paintState(i);$('samples').append(b);
+});
+paintState(0);
+const specs=[['页面底','paper','ink'],['分组底','panel','ink'],['主动作','action','on-action'],['次要信息','muted','paper'],['成功','success','paper'],['危险','danger','on-action']];
+function changeTheme(dark){
+  document.documentElement.dataset.theme=dark?'dark':'light';
+  $('board').src=dark?'night.jpg':'preview.jpg';
+  const style=getComputedStyle(document.documentElement);
+  document.querySelectorAll('.theme').forEach(b=>{b.textContent=dark?'切换浅色':'切换深色'});
+  $('palette').replaceChildren();
+  for(const [label,key,fg] of specs){
+    const row=create('div','','swatch'),example=create('span','Aa'),text=create('div');
+    example.style.background='var(--'+key+')';example.style.color='var(--'+fg+')';
+    const hex=style.getPropertyValue('--'+key).trim().toUpperCase();
+    text.append(create('strong',label),create('small',hex));row.append(example,text);
+    $('palette').append(row);
+  }
+  $('contrast').textContent=(dark?'7.55':'6.34')+' : 1';
+}
+document.querySelectorAll('.theme').forEach(b=>b.addEventListener('click',()=>changeTheme(document.documentElement.dataset.theme!=='dark')));
+changeTheme(window.matchMedia('(prefers-color-scheme:dark)').matches);
+</script>
+</body>
+</html>

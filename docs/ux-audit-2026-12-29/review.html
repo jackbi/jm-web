@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>JM Web · 阅读体验对照</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#f4f4f5;--ink:#20212a;--muted:#626673;--pink:#b62050;--line:#dedfe4;--paper:white;--sx:clamp(18px,3vw,58px)}
+body{margin:0;color:var(--ink);font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg)}
+a{color:inherit;text-decoration:none}
+button,select{appearance:none;cursor:pointer;border:0;color:inherit;background:transparent;font:inherit;padding:0}
+button,a{touch-action:manipulation}
+button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #2359b9;outline-offset:2px}
+p,h1,h2,figure{margin:0}
+svg{display:block}
+header,.wrap{max-width:1540px;margin:auto;padding-inline:var(--sx)}
+header,.brand,.brand b,.tools,.controls,.pair-title,.jump,.metric,.links,.stepper,.switch{display:flex;align-items:center}
+header{height:76px;justify-content:space-between}
+.brand{gap:12px;font-size:18px;letter-spacing:-.25px;font-weight:700}
+.brand b{width:34px;height:34px;background:linear-gradient(135deg,#f05885,#be1e52);color:white;border-radius:11px;justify-content:center;letter-spacing:-1.5px;font:800 18px/1 "Segoe UI",sans-serif}
+.brand span{font-size:13px;font-weight:500;color:var(--muted);border-left:1px solid #ccced5;letter-spacing:0;padding-left:14px}
+.tools{gap:18px}
+.tools a{font-size:14px;min-height:44px;display:inline-flex;align-items:center;font-weight:550}
+.tools a:last-child{background:var(--ink);color:white;padding:0 17px;border-radius:12px;gap:10px}
+.wrap{display:grid;grid-template-columns:148px minmax(0,1fr) clamp(260px,24vw,340px);gap:clamp(18px,2.4vw,42px);border-top:1px solid var(--line);padding-block:24px 30px}
+aside{min-width:0;border-right:1px solid var(--line);padding:0 16px 6px 0}
+#menu{display:grid;gap:2px}
+#menu button{display:flex;gap:12px;align-items:center;padding:0 10px;font-size:14px;min-height:clamp(34px,calc((100dvh - 207px)/18),49px);text-align:left;border-radius:10px;color:#494d59}
+#menu button span{font:550 12px "Segoe UI",sans-serif;letter-spacing:.1px;color:var(--muted);font-variant-numeric:tabular-nums}
+#menu button[aria-current]{background:white;color:var(--pink);font-weight:700;box-shadow:0 1px 3px #1418240e}
+#menu button[aria-current] span{color:inherit}
+#menu button:nth-child(5),#menu button:nth-child(9),#menu button:nth-child(14){margin-top:10px}
+.viewport{--device:min(390px,max(256px,calc((100dvh - 181px)*.46208)));display:grid;grid-template-columns:repeat(2,minmax(0,var(--device)));justify-content:center;gap:clamp(16px,2vw,30px);min-width:0;align-self:start}
+figure{min-width:0}
+.pair-title{font-size:13px;font-weight:700;line-height:1.3;min-height:32px;margin-bottom:9px;justify-content:space-between;gap:6px}
+.pair-title span{font-size:12px;font-weight:450;color:var(--muted)}
+.pair-title strong{display:flex;align-items:center;gap:7px}
+.pair-title strong:before{content:"";height:8px;width:8px;border-radius:50%;background:#85899a}
+figure+figure .pair-title strong{color:var(--pink)}
+figure+figure .pair-title strong:before{background:var(--pink)}
+.glass{background:white;position:relative;display:block;border-radius:17px;box-shadow:0 1px 3px #151b2c0c,0 12px 29px -12px #151b2c1c,0 0 0 1px #151b2c0b;aspect-ratio:390/844;overflow:hidden;width:100%}
+.glass img{display:block;width:100%;height:100%;object-fit:contain}
+.glass iframe{position:absolute;inset:0;width:390px;height:844px;border:none;transform-origin:0 0;pointer-events:none;display:block}
+.widescreen .viewport{grid-template-columns:1fr}
+.widescreen .glass{aspect-ratio:1366/800;border-radius:10px}
+.widescreen iframe{width:1366px;height:800px}
+.widescreen .pair-title{min-height:20px}
+.widescreen .pair-title .size{font-size:0}
+.widescreen .pair-title .size:after{content:"1366 × 800";font-size:12px}
+.shortscreen .pair-title .size:after{content:"667 × 300"}
+.shortscreen .glass{aspect-ratio:667/300}
+#orientation{display:flex;gap:8px;margin-bottom:15px}
+#orientation[hidden]{display:none}
+#orientation a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border-radius:10px;padding:0 15px;font-size:14px;background:#fff;color:var(--muted)}
+#orientation a[aria-current]{background:var(--ink);color:white;font-weight:600}
+.explanation{min-width:0;margin-top:36px}
+.category{font-size:13px;letter-spacing:.1em;color:var(--pink);font-weight:650}
+h1{font-size:clamp(24px,2.15vw,34px);line-height:1.35;letter-spacing:-.5px;margin:9px 0 20px;text-wrap:balance}
+.explanation p{font-size:14px;line-height:1.82;color:#525663;max-width:40em}
+h2{font-size:15px;margin:20px 0 5px}
+.metric{gap:13px;font-weight:700;letter-spacing:-.7px;font-size:clamp(23px,2vw,29px);line-height:1.3;font-variant-numeric:tabular-nums}
+.metric .arrow{color:#858a99;font-size:20px;font-weight:400}
+.metric b{color:var(--pink)}
+.density{display:flex;gap:9px;align-items:center;margin:-4px 0 17px;font-size:13px}
+.density[hidden]{display:none}
+.density div{display:flex;border:1px solid #d2d3db;padding:3px;background:var(--paper);border-radius:11px}
+.density button{border-radius:8px;min-width:53px;min-height:37px}
+.density button[aria-pressed=true]{background:var(--ink);color:var(--paper);font-weight:bold}
+#capacity{color:var(--muted)}
+.metric-description{display:block;font-size:13px;color:var(--muted);margin:5px 0 17px}
+#point{border-top:1px solid var(--line);padding-top:17px}
+.links{gap:8px;flex-wrap:wrap;margin-top:16px;font-size:13px;color:var(--muted)}
+.links a{text-decoration:underline;text-decoration-color:#bdc0ca;text-underline-offset:4px;min-height:32px;display:inline-flex;align-items:center}
+.jump{gap:18px;margin-top:23px;justify-content:space-between}
+.jump a{background:var(--pink);color:white;font-size:14px;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;white-space:nowrap;flex:1;font-weight:650;border-radius:12px}
+.jump a[hidden]{display:none}
+.stepper{gap:6px}
+.stepper button{width:44px;height:44px;font-size:22px;border-radius:50%;display:grid;place-items:center;border:1px solid #d8d9de}
+.stepper button svg{width:18px;height:18px}
+.controls,.switch,.guide-link{display:none}
+.keyboard{margin-top:15px;font-size:12px;color:var(--muted)}
+@media(hover:hover){
+  #menu button:not([aria-current]):hover,.stepper button:hover{background:#ffffffa1}
+  .tools a:first-child:hover,.links a:hover{color:var(--pink)}
+  .tools a:last-child:hover,.jump a:hover{filter:brightness(1.09)}
+}
+@media(min-width:1050px) and (max-height:780px){
+  .wrap{padding-top:14px}
+  header{height:63px}
+  .viewport{--device:max(246px,calc((100dvh - 144px)*.46208))}
+  .explanation{margin-top:23px}
+  .explanation p{font-size:13.5px}
+  #menu button{min-height:clamp(31px,calc((100dvh - 176px)/18),35px)}
+  #menu button:nth-child(5),#menu button:nth-child(9),#menu button:nth-child(14){margin-top:6px}
+}
+@media(max-width:1120px){
+  .brand span,aside,.keyboard{display:none}
+  header{height:66px}
+  .wrap{grid-template-columns:minmax(0,1fr) 254px;gap:18px;padding-top:16px}
+  .controls{display:flex;min-width:110px;font-weight:650;font-size:14px;position:relative}
+  select{width:100%;min-height:44px;position:relative;z-index:2;padding-right:18px}
+  .controls:after{content:"⌄";position:absolute;right:0;top:7px;font-size:18px;color:var(--muted)}
+  .explanation{margin-top:35px}
+  .jump{gap:8px}
+  .density{flex-wrap:wrap}
+}
+@media(max-width:840px){
+  .wrap{grid-template-columns:1fr;gap:16px}
+  .explanation{margin-top:5px;max-width:670px;margin-inline:auto;width:100%}
+  .explanation p{max-width:none}
+  .viewport{--device:min(345px,max(240px,calc((100dvh - 167px)*.46208)))}
+  .tools a:first-child{display:none}
+  .guide-link{display:inline-flex;align-items:center;color:var(--pink);font-size:14px;min-height:44px;margin-top:11px}
+  h1{margin:4px 0 12px}
+  .brand{font-size:15px;gap:7px}
+  .stepper{gap:10px}
+  .jump{gap:16px}
+  .widescreen .glass{max-width:700px;margin:auto}
+}
+@media(max-width:620px){
+  :root{--sx:16px}
+  .brand{font-size:0;gap:0}
+  .controls{flex:1;margin:0 14px;min-width:0}
+  .tools a:last-child{padding:0 11px;gap:6px;font-size:13px}
+  .wrap{padding-top:12px}
+  body:not(.widescreen) .switch{display:flex;border-radius:12px;max-width:390px;width:100%;margin:auto;background:#e7e8ed;padding:3px}
+  .switch button{font-size:14px;min-height:44px;border-radius:10px;flex:1}
+  .switch button[aria-pressed=true]{color:var(--pink);background:#fff;font-weight:700;box-shadow:0 1px 3px #191b2911}
+  body:not(.widescreen) .viewport{grid-template-columns:minmax(0,min(100%,max(270px,calc((100dvh - 190px)*.46208))));gap:0}
+  body:not(.widescreen) .pair-title{display:none}
+  body:not(.widescreen) .viewport[data-show=before] #after,body:not(.widescreen) .viewport[data-show=after] #before{display:none}
+  .explanation{margin-top:12px}
+}
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="#home" aria-label="JM Web 体验对照起点"><b>JM</b>体验对照<span>JM Web　/　2026.12</span></a>
+  <div class="controls"><select id="picker" aria-label="切换案例"></select></div>
+  <div class="tools"><a href="guide.html">设计指南</a><a href="index.html" target="_blank" rel="noopener">交互原型 <span aria-hidden="true">↗</span></a></div>
+</header>
+<main class="wrap">
+  <aside><nav id="menu" aria-label="页面对照"></nav></aside>
+  <div class="switch">
+    <button type="button" data-view="before">当前版本</button>
+    <button type="button" data-view="after">建议方案</button>
+  </div>
+  <div class="viewport" data-show="after">
+    <figure id="before">
+      <figcaption class="pair-title"><strong>当前版本</strong><span>613522e</span></figcaption>
+      <div class="glass"><img id="original" alt="当前页面"></div>
+    </figure>
+    <figure id="after">
+      <figcaption class="pair-title"><strong id="candidate">建议方案</strong><span class="size">390 × 844</span></figcaption>
+      <div class="glass" id="concept"></div>
+    </figure>
+  </div>
+  <article class="explanation" aria-live="polite" aria-atomic="true">
+    <div class="category" id="topic"></div>
+    <h1 id="headline"></h1>
+    <div class="metric"><span id="from"></span><span class="arrow">→</span><b id="to"></b></div>
+    <span class="metric-description" id="mark"></span>
+    <div class="density" id="density" hidden>
+      <div role="group" aria-label="建议页的封面列数"><button id="two" type="button">两列</button><button id="three" type="button">三列</button></div>
+      <span id="capacity"></span>
+    </div>
+    <nav id="orientation" hidden aria-label="AI 案例方向"><a href="#ai" id="portrait">竖屏</a><a href="#chat" id="landscape">横屏</a></nav>
+    <p id="point"></p>
+    <h2>设计取舍</h2>
+    <p id="choice"></p>
+    <div class="links" id="links"></div>
+    <div class="jump">
+      <a id="open" href="index.html" target="_blank" rel="noopener">试用此页 <span aria-hidden="true">↗</span></a>
+      <div class="stepper">
+        <button type="button" aria-label="上一个案例" id="prev"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+        <button type="button" aria-label="下一个案例" id="next"><svg viewBox="0 0 24 24"><path d="m10 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+      </div>
+    </div>
+    <div class="keyboard">← → 切换案例　·　合成数据，非线上改动</div>
+    <a class="guide-link" href="guide.html">查看设计指南与产品调研 ↗</a>
+  </article>
+</main>
+<script>
+'use strict';
+const sources={
+  'Apple 图书':'https://support.apple.com/zh-cn/guide/iphone/iphc1af7c57/ios',
+  '微信读书':'https://weread.qq.com/',
+  '哔哩哔哩漫画':'https://manga.bilibili.com/',
+  '分类页':'https://manga.bilibili.com/classify',
+  '作品页':'https://manga.bilibili.com/detail/mc25717',
+  '快看榜单':'https://www.kuaikanmanhua.com/ranking/',
+  'WEBTOON':'https://webtoon.zendesk.com/hc/en-us/articles/360051601031-How-do-I-manage-my-WEBTOON-activity',
+  'YouTube':'https://support.google.com/youtube/answer/7174115?hl=zh-Hans',
+  'Netflix':'https://help.netflix.com/zh-cn/node/115312',
+  'Spotify':'https://support.spotify.com/mo-zh/article/sort-and-filter/',
+  'Pinterest':'https://help.pinterest.com/en/article/create-a-board-section',
+  'Apple 搜索':'https://developer.apple.com/design/human-interface-guidelines/search-fields',
+  'Apple 面板':'https://developer.apple.com/design/human-interface-guidelines/sheets',
+  'Android 自适应':'https://developer.android.com/develop/ui/compose/layouts/adaptive/build-adaptive-navigation',
+  'WCAG 重排':'https://www.w3.org/WAI/WCAG22/Understanding/reflow.html',
+  'WAI 表单标签':'https://www.w3.org/WAI/tutorials/forms/labels/',
+  'Google Play 图书':'https://support.google.com/googleplay/answer/16914689?hl=zh-Hans',
+  'OneDrive':'https://support.microsoft.com/zh-cn/onedrive/what-do-the-onedrive-icons-mean',
+  'Ant Design':'https://ant.design/docs/spec/data-list-cn/'
+};
+// 文件名、短名、演示路由、结论、前/后、量度口径、现场观察、建议、参考。
+const cases=[
+  ['home','首页','home','把打开首页后的第一步留给阅读','129','73 px','续读入口距顶部',
+    '当前已经把续读放在第一组，但独立标题、导航和下方的大轮播都在争夺注意力。把进度和入口放进同一块，精选直接排出三本。',
+    '有记录先续读，新访客直接选书。右侧只裁切原封面，不要求新增横图。找不到章节映射时只显示页数，不为补文案请求详情。',['Apple 图书','微信读书']],
+  ['category','分类','category','找类型和看热度分开','排行在前','类型在前','先按题材找，再按热度排',
+    '原页先摆六种排序，再列出主要分类；“总排行”和本站人气也容易被理解为同一份数据。',
+    '类别先用等高入口；已有合法样本时才配小图。总榜和日、周、月榜来自上游，本站人气另标来源。没有结果快照就保留纯分类，不额外扫库。',['分类页','快看榜单']],
+  ['week','每周','week','保留追更的独立入口','228','124 px','本期首张作品距顶部',
+    '选期、作品类型和浏览作品是同一个任务。将期数选择器放到类型行右侧，缩短筛选区，不把“每周”藏进二级菜单。',
+    '期数、类型、页码仍可分享和后退。示例只有三期，交互稿轮换样本顺序，不代表线上每周数据。',['哔哩哔哩漫画','快看榜单']],
+  ['result','搜索','search/旅行','把首屏还给搜索结果','293','126 px','同搜“旅行”，首张封面距顶部',
+    '原页依次放全局栏、搜索表单、排除编辑器、四种排序和结果说明。改成可编辑搜索栏和一行条件，生效的排除项再单独显示。',
+    '首屏更短，但换排序多一次点选。高频排序可保留两项直达。搜索与书架内查找的范围必须分开。',['微信读书','Apple 搜索']],
+  ['detail','作品详情','book/0','把读到的那一话带回首屏','1,071','676 px','158 话样本中，第 91 话按钮距顶部',
+    '当前已定位到 73–96 这一组，双列长标题仍把第 91 话推到首屏外。保留每组 24 话，默认六列序号，显眼标记上次位置。',
+    '规则连载用数字。短篇、番外和重复序号默认名称列表；保留手动切换。收藏与离线留在主按钮旁，其他操作按需要展开。',['作品页','Apple 图书']],
+  ['local','沉浸阅读','localpage/0/91','优先保证画面完整','浮层提示','边缘状态','同一张原创分镜 · 第 8 / 28 页',
+    '现有小浮钮是找回工具的可靠入口，应当保留。进入正文后，避免恢复提示、顶部进度线、页码和工具入口同时出现。',
+    '示例为深色画布，实际仍跟随阅读器偏好。进度只在边缘短显；失败时退出与重试必须常在。离线和在线使用同一套手势。',['Apple 图书','YouTube']],
+  ['reader','阅读工具','localtools/0/91','翻页和跳章不该藏在设置里','1,389','742 px','在线翻页模式，页码滑杆距顶部',
+    '当前要唤出工具、打开设置再下滚，才能拖动页码。建议唤出工具时直接显示滑杆、前后话、目录和设置。截图用离线副本呈现工具层。',
+    '收起工具不改变正文位置。亮度、方向、缩放与翻译等留在选项中。拖动只预览，松手再跳转，另有键盘和点击替代。',['Apple 图书','Apple 面板']],
+  ['end','长卷章尾','localend/0/91','让刚才的手势优先于自动恢复','恢复冲突','主动优先','默认长卷 · 先完成恢复，再按 End 的画面',
+    '左图已有“下一章”，但恢复提示和按钮撞在一起。另测从第 91 话点上一章，初始显示 28/28，最终写回 27/28。挂载后立刻按 End 也会被延迟恢复拉回。',
+    '用户主动跳页就停止旧恢复。连续滚动和单页保留同一页码；章尾明确返回，也不自动跳到下一话。试用时上下滚动，轻点正文切换工具。',['Apple 图书','YouTube']],
+  ['shelf','书架','shelf','先找到书，再整理书','381','171 px','收藏首张封面距顶部 · 提前 210 px',
+    '当前同时显示分组维护、搜索、排序、筛选和选择。把收藏、历史和离线变成相邻分区，常态只留分组、排序和视图。',
+    '“书架”保留按更新追更的路径；原来的收藏夹和排序深链继续有效。搜索和筛选注明仅对已加载作品生效，不静默加载整库。',['WEBTOON','Spotify']],
+  ['manage','多选管理','manage/example','选择之后，不移动手下的书','100','0 px','首卡从浏览态到选中一项的位移',
+    '当前选择首项后，会插入整块操作栏，首卡从 381 移到 481。改成显式管理模式，标题显示计数，底栏原位换为批量动作。',
+    '进入管理多一步，换来平时封面干净、选中时不误进详情。移动与移除分色，危险操作二次确认；提交不明先刷新核对。',['Pinterest','Spotify']],
+  ['titles','长标题','shelf','让读者看清卷次，再选择密度','两列封面','完整列表','换成长副题，封面和顺序都不变',
+    '三列能多看几本，但不能靠省略号区分上、下卷。原页两列已经比三列宽，长标题的版次仍可能被截掉。用列表把宽度还给书名。',
+    '本例特意从列表打开，右上可切回网格。正式版以原有列数和用户选择为准，不随单本标题变化导致整页跳动。搜索结果也提供同一切换。',['Spotify','Ant Design']],
+  ['recent','历史','recent','续读和管理不要抢同一个触点','逐行删除','按需操作','本机进度与账号历史分开',
+    '保留本机历史的进度条与直接续读，把单条删除放入更多菜单。封面到详情、正文区续读，独立按钮不互相嵌套。',
+    '本机和账号用并列切换，不藏进菜单。从首页经历史到账号记录仍是两次点击。隐藏首页续读、删除本机记录、清除账号历史分别处理，不能用一个“清空”代替。',['YouTube','Netflix']],
+  ['offline','离线','offline','按作品阅读，按任务恢复','逐话导出','按书聚合','可读副本优先，异常另列',
+    '当前每话都有选择框、阅读、ZIP 和 PDF。默认收拢到作品，先显示可读话数和最近位置。离线章节和删除操作在更多里。',
+    '原型另放了一条模拟失败任务来试重试，并非线上故障。正式版保留选章、导出、持久存储和完整性检查；未完成的章节不能承诺可读。',['Google Play 图书','OneDrive']],
+  ['user','我的','me','个人页不再当第二个站点地图','平铺入口','按任务分组','作品归书架，偏好归个人页',
+    '原来的我的、设置、完整功能中心都能通向下载等功能。将三组身份明确的书架快捷方式并排，把常用偏好和设备工具分组。',
+    '样本只实现核心设置。正式版保留签到、评论、反馈、AI 与站长验证；低频入口下沉，不取消能力，也不依据菜单隐藏代替权限校验。',['WEBTOON','Ant Design']],
+  ['settings','偏好设置','appearance','改一项设置，不必离开当前页','表单长页','原位选择','当前值可见，短任务使用面板',
+    '避免把主题切换和网络管理做成等权重表单。先显示设置名称与当前值，短选择在当前页面完成，关闭回到触发位置。',
+    '备份恢复、应用锁等多步骤任务用完整子页。原型的偏好只存在于当前演示中；正式版需要兼容原有设置与自定义配色。',['Apple 面板','Apple 图书']],
+  ['guest','账号登录','', '点标签，也能进入对应输入框','296','102 px','表单距顶部 · JM 账号，不是站点门禁',
+    '现在点“用户名”文字不会聚焦输入框，两个控件的 labels.length 均为 0。横屏 667 × 300 时表单从 235 px 才开始，留给填表的空间过小。',
+    '右图仅在本地把标签和输入框关联，收起重复的大图标与介绍，保留免登录入口。复测点标签聚焦正确；没有输入任何账号，也没有改动访问验证。',['WAI 表单标签','WCAG 重排']],
+  ['ai','AI 小屏','', '控件被裁掉，根页面却没有溢出','496','365 px','返回入口右边界，视口宽 390 px',
+    '网格的隐式列被内容撑到 495 px，父容器仅 366 px，靠右的入口被裁掉。只检查文档滚动宽度会漏报。',
+    '右图是同一页面临时加入 .ai-main { grid-template-columns: minmax(0, 1fr) } 的结果，不是功能重写。让工具条内部横滑，单独检查返回、发送和新建按钮的命中点。',['WCAG 重排']],
+  ['desktop','桌面详情','book/0','多出的宽度用来并排做决定','上下串联','左右并列','1366 × 800 · 同一作品和进度',
+    '宽屏当前横跨整行展示封面背景，选章区在下方。左栏承载作品与阅读动作，右栏同时展示目录，相关作品排在下一行。',
+    '保留熟悉的桌面顶栏和快捷搜索。宽屏不等于鼠标，关键功能不能只在悬停出现。拖窄窗口不重置选章、输入和滚动位置。',['作品页','Android 自适应']]
+];
+
+const landscapeCase=['chat','AI 横屏','','短屏要给输入和发送留位置','328','289 px','发送按钮下沿 · 667 × 300，模拟服务可用',
+  '原布局叠放站点导航、聊天工具和输入区。发送在主面板底边之外，点不到；只改列宽也不能解决。建议短屏会话使用自己的返回入口，把输入、发送和停止并排。',
+  '另测中文选词：组合输入时的回车也触发了发送按钮，需避开输入法组合态。样本只捕捉到按钮事件即拦下，未连接任何生成服务。',['WCAG 重排','Android 自适应']];
+const $=id=>document.getElementById(id);
+const pad=n=>String(n+1).padStart(2,'0');
+let index=0,roomy=false;
+const show=(n)=>{location.hash=cases[(n+cases.length)%cases.length][0]};
+const viewport=document.querySelector('.viewport');
+const switches=[...document.querySelectorAll('.switch button')];
+function switchView(view){
+  viewport.dataset.show=view;
+  switches.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===view)));
+  scale();
+}
+function scale(){
+  const frame=$('concept').querySelector('iframe');
+  if(!frame)return;
+  const desktop=document.body.classList.contains('widescreen');
+  const width=$('concept').getBoundingClientRect().width;
+  if(width)frame.style.transform='scale('+(width/(desktop?1366:390))+')';
+}
+new ResizeObserver(scale).observe($('concept'));
+cases.forEach(([key,name],i)=>{
+  const a=document.createElement('button');
+  a.type='button';
+  const n=document.createElement('span');
+  n.textContent=pad(i);
+  a.append(n,name);a.onclick=()=>show(i);
+  $('menu').append(a);
+  const o=document.createElement('option');
+  o.value=key;o.textContent=pad(i)+'　'+name;
+  $('picker').append(o);
+});
+function render(){
+  const horizontal=location.hash==='#chat';
+  index=Math.max(0,cases.findIndex(([id])=>id===(horizontal?'ai':location.hash.slice(1))));
+  const [id,name,route,headline,from,to,mark,point,choice,refs]=horizontal?landscapeCase:cases[index];
+  document.title=name+' · JM Web 体验对照';
+  document.body.classList.toggle('widescreen',id==='desktop'||horizontal);
+  document.body.classList.toggle('shortscreen',horizontal);
+  $('orientation').hidden=cases[index][0]!=='ai';
+  $(horizontal?'landscape':'portrait').setAttribute('aria-current','page');
+  $(horizontal?'portrait':'landscape').removeAttribute('aria-current');
+  $('picker').value=cases[index][0];
+  for(const [i,b] of [...$('menu').children].entries()){
+    if(i===index)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+  }
+  const topic=pad(index)+' / '+cases.length+'　'+name;
+  for(const [k,v] of Object.entries({topic,headline,from,to,mark,point,choice}))$(k).textContent=v;
+  $('original').src='baseline/'+id+'.jpg';$('original').alt='当前页面：'+name+'，合成数据截图';
+  $('candidate').textContent=route?'建议方案':id==='guest'?'布局与标签验证':'临时布局验证';
+  $('open').hidden=!route;
+  const demoDensity=['shelf','manage','result'].includes(id);
+  $('density').hidden=!demoDensity;
+  $('two').setAttribute('aria-pressed',String(roomy));
+  $('three').setAttribute('aria-pressed',String(!roomy));
+  if(demoDensity)$('capacity').textContent=id==='manage'?'管理时保留浏览列数':'完整显示 2 → '+(roomy?4:id==='result'?8:6)+' 本';
+  if(route){
+    const preset=id==='titles'?'long':demoDensity&&roomy?'roomy':'';
+    $('open').href='index.html'+(preset?'?'+preset:'')+'#'+route;
+    const frame=document.createElement('iframe');
+    frame.setAttribute('inert','');frame.setAttribute('tabindex','-1');frame.setAttribute('scrolling','no');
+    frame.title='界面预览：'+name;
+    frame.src='index.html?preview'+(preset?'&'+preset:'')+'#'+route;
+    frame.onload=scale;
+    $('concept').replaceChildren(frame);
+  }else{
+    const img=new Image();
+    img.src='baseline/'+id+'-trial.jpg';img.alt=name+' 临时布局验证';
+    $('concept').replaceChildren(img);
+  }
+  $('links').replaceChildren('参考');
+  for(const ref of refs){
+    const a=document.createElement('a');
+    a.href=sources[ref];a.rel='noopener noreferrer';a.target='_blank';a.textContent=ref+' ↗';
+    $('links').append(a);
+  }
+  switchView('after');
+  window.scrollTo(0,0);
+}
+$('two').onclick=()=>{roomy=true;render()};
+$('three').onclick=()=>{roomy=false;render()};
+$('picker').addEventListener('change',e=>{location.hash=e.target.value});
+$('prev').onclick=()=>show(index-1);
+$('next').onclick=()=>show(index+1);
+switches.forEach(b=>b.onclick=()=>switchView(b.dataset.view));
+window.addEventListener('hashchange',render);
+window.addEventListener('keydown',e=>{
+  if(e.target.tagName==='SELECT'||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();show(index+(e.key==='ArrowRight'?1:-1))}
+});
+render();
+</script>
+</body>
+</html>
